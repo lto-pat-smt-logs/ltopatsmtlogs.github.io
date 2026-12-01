@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzxTmkG0IGHymKn6wfRLgE30KOasQ0AakPmaLzAmz5FrczYnOfFpYSTulagRyw2oylH/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby3z2m4DF2KW22E4nRtx5zNC0ziQ7uKsLNFpYYtvlIe23qno8Ilm0QGEBT7YjruM7zH/exec";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2073,6 +2073,8 @@ function showToast(msg) {
 
 let cloudSyncBannerTimer = null;
 let isManualCloudSyncing = false;
+let activeCloudWriteCount = 0;
+let lastCloudWriteAt = 0;
 
 function hideCloudSyncSuccessBanner() {
     const banner = document.getElementById('cloudSyncSuccessBanner');
@@ -2302,6 +2304,47 @@ function removePendingTicketSync(clientKey) {
     savePendingSyncQueue(queue);
 }
 
+function reconcilePendingQueueWithCloudRows(cloudTickets) {
+    const queue = loadPendingSyncQueue();
+    if (!queue.length || !Array.isArray(cloudTickets) || !cloudTickets.length) return 0;
+
+    let reconciledCount = 0;
+    const remaining = queue.filter(qItem => {
+        if (qItem.isEditing) return true;
+        const t = qItem.ticketObj;
+        if (!t) return false;
+        const refLower = String(t.referralNo || '').trim().toLowerCase();
+        const dateClean = String(t.dateReceived || '').trim();
+        const compLower = String(t.complainantName || '').trim().toLowerCase();
+        const tDetLower = String(t.ticketDetails || '').trim().toLowerCase();
+        const tPlatLower = String(t.platform || '').trim().toLowerCase();
+        const existsInCloud = cloudTickets.some(ct => {
+            const cRef = String(ct.referralNo || '').trim().toLowerCase();
+            const cDate = String(ct.dateReceived || '').trim();
+            const cComp = String(ct.complainantName || '').trim().toLowerCase();
+            const cDet = String(ct.ticketDetails || '').trim().toLowerCase();
+            const cPlat = String(ct.platform || '').trim().toLowerCase();
+            if (refLower && cRef === refLower) {
+                return !dateClean || !cDate || cDate === dateClean || (compLower && cComp === compLower);
+            }
+            if (compLower && tDetLower && cComp === compLower && cDet === tDetLower && cPlat === tPlatLower && cDate === dateClean) {
+                return true;
+            }
+            return false;
+        });
+        if (existsInCloud) {
+            reconciledCount++;
+            return false;
+        }
+        return true;
+    });
+
+    if (reconciledCount > 0) {
+        savePendingSyncQueue(remaining);
+    }
+    return reconciledCount;
+}
+
 function mergeQueuedTicketsIntoList(ticketList) {
     const queue = loadPendingSyncQueue();
     if (!queue.length) return ticketList;
@@ -2339,9 +2382,50 @@ async function flushPendingSyncQueue(silent = true) {
     let syncedCount = 0;
     let rowIndexUpdated = false;
     try {
+        let remainingItems = [...queue];
+        const addItems = remainingItems.filter(q => !q.isEditing && q.ticketObj);
+        if (addItems.length > 0) {
+            try {
+                const batchPayload = {
+                    action: "batchAddLogs",
+                    sheet: getActiveLogsWorksheetName(),
+                    items: addItems.map(q => buildTicketPayload("addLog", q.targetRowIdx, q.ticketObj))
+                };
+                const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify(batchPayload)
+                }, 20000);
+                if (resp.ok) {
+                    const rawText = await resp.text();
+                    let resJson = {};
+                    try { resJson = rawText ? JSON.parse(rawText) : {}; } catch (e) {}
+                    if (resJson && resJson.success && Array.isArray(resJson.results)) {
+                        const syncedKeys = new Set();
+                        addItems.forEach((qItem, idx) => {
+                            const r = resJson.results[idx];
+                            if (r && r.success) {
+                                syncedKeys.add(qItem.clientKey);
+                                removePendingTicketSync(qItem.clientKey);
+                                syncedCount++;
+                                const savedIdx = AppState.tickets.findIndex(item =>
+                                    String(item.referralNo || '').trim().toLowerCase() === String(qItem.ticketObj.referralNo || '').trim().toLowerCase()
+                                );
+                                if (savedIdx >= 0 && r.rowIndex) {
+                                    AppState.tickets[savedIdx].rowIndex = r.rowIndex;
+                                    rowIndexUpdated = true;
+                                }
+                            }
+                        });
+                        remainingItems = remainingItems.filter(q => !syncedKeys.has(q.clientKey));
+                    }
+                }
+            } catch (e) {}
+        }
+
         const CHUNK_SIZE = 3;
-        for (let i = 0; i < queue.length; i += CHUNK_SIZE) {
-            const chunk = queue.slice(i, i + CHUNK_SIZE);
+        for (let i = 0; i < remainingItems.length; i += CHUNK_SIZE) {
+            const chunk = remainingItems.slice(i, i + CHUNK_SIZE);
             await Promise.all(chunk.map(async (qItem) => {
                 const storageKey = qItem.isEditing ? LAST_WORKING_UPDATE_ACTION_KEY : LAST_WORKING_ADD_ACTION_KEY;
                 const cachedAction = localStorage.getItem(storageKey);
@@ -2354,7 +2438,7 @@ async function flushPendingSyncQueue(silent = true) {
 
                 for (const act of actionCandidates) {
                     try {
-                        const { resData, errMsg } = await sendTicketPayloadToAppsScript(act, qItem.targetRowIdx, qItem.ticketObj);
+                        const { resData, errMsg } = await sendTicketPayloadToAppsScript(act, qItem.targetRowIdx, qItem.ticketObj, 0, 15000);
                         if (!errMsg) {
                             localStorage.setItem(storageKey, act);
                             removePendingTicketSync(qItem.clientKey);
@@ -2447,8 +2531,8 @@ let realtimePollCycleCount = 0;
 let isPollingRealtime = false;
 
 async function pollRealtimeUpdates() {
-    if (isSavingTicket || isFlushingSyncQueue || isPollingRealtime || isManualCloudSyncing) return;
-    if (loadPendingSyncQueue().length > 0) return;
+    if (isSavingTicket || activeCloudWriteCount > 0 || isFlushingSyncQueue || isPollingRealtime || isManualCloudSyncing) return;
+    if (Date.now() - lastCloudWriteAt < 2500) return;
 
     const ticketModalOpen = document.getElementById('ticketModal')?.style.display === 'flex';
     const userModalOpen = document.getElementById('userModal')?.style.display === 'flex';
@@ -2475,9 +2559,15 @@ async function pollRealtimeUpdates() {
 
         if (Array.isArray(logsResult)) {
             const validRows = logsResult.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
-            const normalizedCloud = mergeQueuedTicketsIntoList(
-                validRows.map((item, idx) => normalizeTicketObject(item, idx))
-            );
+            const rawCloudTickets = validRows.map((item, idx) => normalizeTicketObject(item, idx));
+            const reconciled = reconcilePendingQueueWithCloudRows(rawCloudTickets);
+            if (reconciled > 0 && loadPendingSyncQueue().length === 0) {
+                showCloudSyncSuccessBanner(
+                    "Cloud Sync Successful",
+                    `${reconciled} ticket${reconciled > 1 ? 's' : ''} confirmed synchronized with Google Sheets.`
+                );
+            }
+            const normalizedCloud = mergeQueuedTicketsIntoList(rawCloudTickets);
 
             const pickSnapshot = (t) => ({
                 admin: t.adminNo,
@@ -2515,7 +2605,11 @@ async function pollRealtimeUpdates() {
                     generateAccomplishmentReport();
                 }
             }
-            updateSyncStatusBadge("synced");
+            const remQueue = loadPendingSyncQueue().length;
+            updateSyncStatusBadge(remQueue > 0 ? "queued" : "synced");
+            if (remQueue > 0) {
+                flushPendingSyncQueue(true);
+            }
         }
     } catch (e) {
         console.warn("Realtime poll skipped:", e);
@@ -2688,7 +2782,7 @@ async function initSystem() {
         }
     })();
 
-    const pollMs = Math.max(2000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 2, 10) || 2) * 1000);
+    const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
     setInterval(render24HourReminderBanner, TIMER_24H_CHECK_INTERVAL_MS);
     window.addEventListener('focus', () => { pollRealtimeUpdates(); });
@@ -2709,13 +2803,15 @@ async function fetchAllCloudData() {
     }
     updateSyncStatusBadge("syncing");
     try {
-        await flushPendingSyncQueue(false);
         const [, , logsOk] = await Promise.all([
             fetchSettingsFromCloud({ skipRender: true }),
             fetchUsersFromCloud({ skipRender: true }),
             fetchFromGoogleSheets({ skipRender: true }),
             fetchOffDatesFromCloud({ skipRender: true })
         ]);
+        if (loadPendingSyncQueue().length > 0 || hasPendingSettingsSync()) {
+            await flushPendingSyncQueue(false);
+        }
         applyThemeMode(getCurrentColorMode());
         checkScheduledPortalAssignment();
         loadReportConfigToUI();
@@ -3133,9 +3229,9 @@ async function fetchFromGoogleSheets(options = {}) {
         let result = await response.json();
         if (Array.isArray(result)) {
             const validRows = result.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
-            AppState.tickets = mergeQueuedTicketsIntoList(
-                validRows.map((item, idx) => normalizeTicketObject(item, idx))
-            );
+            const rawCloudTickets = validRows.map((item, idx) => normalizeTicketObject(item, idx));
+            reconcilePendingQueueWithCloudRows(rawCloudTickets);
+            AppState.tickets = mergeQueuedTicketsIntoList(rawCloudTickets);
             saveStorage();
             if (!options.skipRender) {
                 renderTable();
@@ -4634,6 +4730,17 @@ function switchMainTab(tabName) {
 
     const offPage = document.getElementById('viewDirectoryOfficials');
     if (offPage) offPage.style.display = 'none';
+
+    const mainEl = document.getElementById('mainAppContent');
+    if (tabName === 'logs') {
+        document.body.classList.add('h-screen', 'overflow-hidden');
+        document.body.classList.remove('min-h-screen');
+        if (mainEl) mainEl.classList.add('overflow-hidden');
+    } else {
+        document.body.classList.remove('h-screen', 'overflow-hidden');
+        document.body.classList.add('min-h-screen');
+        if (mainEl) mainEl.classList.remove('overflow-hidden');
+    }
 
     ['logs', 'accomplishment', 'reports', 'workflow', 'clipboard', 'workday', 'directory', 'template', 'users', 'settings'].forEach(t => {
         const view = document.getElementById('view' + t.charAt(0).toUpperCase() + t.slice(1));
@@ -6455,13 +6562,23 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
     };
 }
 
-async function sendTicketPayloadToAppsScript(actionName, targetRowIdx, t) {
+async function sendTicketPayloadToAppsScript(actionName, targetRowIdx, t, maxRetries = 2, timeoutMs = 12000) {
     const payload = buildTicketPayload(actionName, targetRowIdx, t);
-    const resp = await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload)
-    }, 2);
+    const resp = maxRetries <= 0
+        ? await (async () => {
+            const r = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify(payload)
+            }, timeoutMs);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r;
+        })()
+        : await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload)
+        }, maxRetries);
     const rawText = await resp.text();
     let resData = {};
     try { resData = rawText ? JSON.parse(rawText) : {}; } catch (e) { resData = {}; }
@@ -7522,6 +7639,14 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
         render24HourReminderBanner();
         document.getElementById('ticketModal').style.display = 'none';
         updateSyncStatusBadge("syncing");
+        showToast(isEditing ? "Ticket updated locally — syncing to cloud..." : "Ticket saved locally — syncing to cloud...");
+
+        // Release UI lock immediately so user can continue working without waiting on Google Apps Script
+        isSavingTicket = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalBtnText;
+        }
 
         const storageKey = isEditing ? LAST_WORKING_UPDATE_ACTION_KEY : LAST_WORKING_ADD_ACTION_KEY;
         const cachedAction = localStorage.getItem(storageKey);
@@ -7532,49 +7657,60 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
             ).filter(Boolean)
         ));
 
-        let lastErrMsg = "";
-        let savedInCloud = false;
-
-        for (const actionName of actionCandidates) {
+        activeCloudWriteCount++;
+        lastCloudWriteAt = Date.now();
+        (async () => {
+            let lastErrMsg = "";
+            let savedInCloud = false;
             try {
-                const { resData, errMsg } = await sendTicketPayloadToAppsScript(actionName, targetRowIdx, newTicket);
-                if (!errMsg) {
-                    localStorage.setItem(storageKey, actionName);
-                    savedInCloud = true;
+                for (const actionName of actionCandidates) {
+                    try {
+                        const { resData, errMsg } = await sendTicketPayloadToAppsScript(actionName, targetRowIdx, newTicket, 0, 25000);
+                        if (!errMsg) {
+                            localStorage.setItem(storageKey, actionName);
+                            savedInCloud = true;
 
-                    const clientKey = `${String(newTicket.referralNo || '').trim().toLowerCase()}|${String(newTicket.dateReceived || '').trim()}|${String(newTicket.complainantName || '').trim().toLowerCase()}`;
-                    removePendingTicketSync(clientKey);
+                            const clientKey = `${String(newTicket.referralNo || '').trim().toLowerCase()}|${String(newTicket.dateReceived || '').trim()}|${String(newTicket.complainantName || '').trim().toLowerCase()}`;
+                            removePendingTicketSync(clientKey);
 
-                    const savedIdx = AppState.tickets.findIndex(item =>
-                        String(item.referralNo || '').trim().toLowerCase() === String(newTicket.referralNo || '').trim().toLowerCase() &&
-                        String(item.dateReceived || '').trim() === String(newTicket.dateReceived || '').trim()
-                    );
-                    if (savedIdx >= 0 && resData && resData.rowIndex) {
-                        AppState.tickets[savedIdx].rowIndex = resData.rowIndex;
-                        saveStorage();
+                            const savedIdx = AppState.tickets.findIndex(item =>
+                                String(item.referralNo || '').trim().toLowerCase() === String(newTicket.referralNo || '').trim().toLowerCase() &&
+                                String(item.dateReceived || '').trim() === String(newTicket.dateReceived || '').trim()
+                            );
+                            if (savedIdx >= 0 && resData && resData.rowIndex) {
+                                AppState.tickets[savedIdx].rowIndex = resData.rowIndex;
+                                saveStorage();
+                            }
+
+                            updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+                            const ticketSyncMsg = isEditing ? "Ticket updated & synced to Google Sheets." : "Ticket saved & synced to Google Sheets.";
+                            showToast(ticketSyncMsg);
+                            showCloudSyncSuccessBanner("Cloud Sync Successful", ticketSyncMsg);
+                            break;
+                        }
+                        lastErrMsg = errMsg;
+                        if (!isUnknownActionErrorMessage(errMsg)) {
+                            break;
+                        }
+                    } catch (networkErr) {
+                        lastErrMsg = networkErr && networkErr.message ? networkErr.message : "Network error";
+                        if (actionName === cachedAction) {
+                            break;
+                        }
                     }
+                }
 
-                    updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
-                    const ticketSyncMsg = isEditing ? "Ticket updated & synced to Google Sheets." : "Ticket saved & synced to Google Sheets.";
-                    showToast(ticketSyncMsg);
-                    showCloudSyncSuccessBanner("Cloud Sync Successful", ticketSyncMsg);
-                    break;
+                if (!savedInCloud) {
+                    enqueuePendingTicketSync(newTicket, isEditing, targetRowIdx);
+                    updateSyncStatusBadge("queued");
+                    showToast(isEditing ? "Ticket updated locally (queued for Google Sheets sync)." : "Ticket saved locally (queued for Google Sheets sync).");
+                    console.warn("Ticket saved locally and queued for background sync:", lastErrMsg || previousTicketsSnapshot.length);
                 }
-                lastErrMsg = errMsg;
-                if (!isUnknownActionErrorMessage(errMsg)) {
-                    break;
-                }
-            } catch (networkErr) {
-                lastErrMsg = networkErr && networkErr.message ? networkErr.message : "Network error";
+            } finally {
+                lastCloudWriteAt = Date.now();
+                activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
             }
-        }
-
-        if (!savedInCloud) {
-            enqueuePendingTicketSync(newTicket, isEditing, targetRowIdx);
-            updateSyncStatusBadge("queued");
-            showToast(isEditing ? "Ticket updated locally (queued for Google Sheets sync)." : "Ticket saved locally (queued for Google Sheets sync).");
-            console.warn("Ticket saved locally and queued for background sync:", lastErrMsg || previousTicketsSnapshot.length);
-        }
+        })();
     } finally {
         isSavingTicket = false;
         if (submitBtn) {

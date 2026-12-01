@@ -218,6 +218,10 @@ body.light-mode .glass-panel {
 
 @media print {
     .no-print { display: none !important; }
+    html, body {
+        height: auto !important;
+        overflow: visible !important;
+    }
     body {
         background: #ffffff !important;
         color: #0f172a !important;
