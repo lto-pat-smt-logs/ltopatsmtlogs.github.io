@@ -5,6 +5,7 @@ const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
 const LAST_WORKING_ADD_ACTION_KEY = "LTO_WORKING_ADD_ACTION_V1";
 const LAST_WORKING_UPDATE_ACTION_KEY = "LTO_WORKING_UPDATE_ACTION_V1";
 const LAST_WORKING_SAVE_SETTINGS_ACTION_KEY = "LTO_WORKING_SAVE_SETTINGS_ACTION_V1";
+const LAST_WORKING_GET_SETTINGS_ACTION_KEY = "LTO_WORKING_GET_SETTINGS_ACTION_V1";
 const PENDING_SYNC_QUEUE_KEY = "LTO_PENDING_SYNC_QUEUE_V1";
 const PENDING_SETTINGS_SYNC_KEY = "LTO_PENDING_SETTINGS_SYNC_KEY";
 
@@ -2314,7 +2315,8 @@ async function flushPendingSyncQueue(silent = true) {
 async function syncSharedCloudSettingsQuietly() {
     if (settingsHasUnsavedChanges || hasPendingSettingsSync()) return false;
     const scriptUrl = getActiveSettingsAppsScriptUrl();
-    const getActions = ["getSettings", "loadSettings", "readSettings", "fetchSettings"];
+    const cachedGetAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY);
+    const getActions = Array.from(new Set([cachedGetAct, "getSettings", "loadSettings", "readSettings", "fetchSettings"].filter(Boolean)));
     for (const act of getActions) {
         try {
             const response = await fetch(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
@@ -2328,6 +2330,7 @@ async function syncSharedCloudSettingsQuietly() {
             try { parsedJson = rawText ? JSON.parse(rawText) : null; } catch (e) { parsedJson = rawText; }
             const cloudSettings = parseCloudSettingsResponse(parsedJson);
             if (cloudSettings) {
+                localStorage.setItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY, act);
                 const localUpdatedAt = Number(AppState.settings?._settingsUpdatedAt || 0);
                 const cloudUpdatedAt = Number(cloudSettings?._settingsUpdatedAt || 0);
                 const prevSheet = getActiveLogsWorksheetName();
@@ -2410,7 +2413,9 @@ async function pollRealtimeUpdates() {
                 resp: t.responseDetails,
                 remarks: t.remarks,
                 action: t.actionTaken,
-                h24: !!t.is24Hours
+                h24: !!t.is24Hours,
+                pendingEditId: t.extraData && t.extraData.pendingEdit ? t.extraData.pendingEdit.id : '',
+                decisionId: t.extraData && t.extraData.lastEditDecision ? t.extraData.lastEditDecision.id : ''
             });
 
             const currentJson = JSON.stringify(AppState.tickets.map(pickSnapshot));
@@ -2420,6 +2425,7 @@ async function pollRealtimeUpdates() {
                 AppState.tickets = normalizedCloud;
                 saveStorage();
                 populateDropdowns();
+                checkIncomingNotificationsPopup();
                 renderTable();
                 updateKPIs();
                 render24HourReminderBanner();
@@ -2553,30 +2559,43 @@ async function initSystem() {
     renderSavedOffDatesSummary();
     updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
 
-    await flushPendingSyncQueue(true);
-    await Promise.all([
-        fetchSettingsFromCloud(),
-        fetchUsersFromCloud(),
-        fetchFromGoogleSheets(),
-        fetchOffDatesFromCloud()
-    ]);
-    applyThemeMode(getCurrentColorMode());
-    checkScheduledPortalAssignment();
-    applyDefaultViewScopeForUser();
-    populateEnhancedSettingsUI();
-
-    populateDropdowns();
-    renderTable();
     renderDirectoryTable();
     renderTemplateEditorUI();
     renderUsersTable();
     renderSettingsTables();
     updateKPIs();
     renderSnippets();
-    renderCalcCalendar();
-    renderSavedOffDatesSummary();
     render24HourReminderBanner();
-    updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+    updateSyncStatusBadge("syncing");
+
+    (async () => {
+        try {
+            await flushPendingSyncQueue(true);
+            await Promise.all([
+                fetchSettingsFromCloud(),
+                fetchUsersFromCloud(),
+                fetchFromGoogleSheets(),
+                fetchOffDatesFromCloud()
+            ]);
+            applyThemeMode(getCurrentColorMode());
+            checkScheduledPortalAssignment();
+            applyDefaultViewScopeForUser();
+            populateEnhancedSettingsUI();
+            populateDropdowns();
+            renderTable();
+            renderDirectoryTable();
+            renderTemplateEditorUI();
+            renderUsersTable();
+            renderSettingsTables();
+            updateKPIs();
+            renderSnippets();
+            renderCalcCalendar();
+            renderSavedOffDatesSummary();
+            render24HourReminderBanner();
+        } finally {
+            updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+        }
+    })();
 
     const pollMs = Math.max(2000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 2, 10) || 2) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
@@ -2842,7 +2861,8 @@ async function fetchSettingsFromCloud() {
     }
 
     const scriptUrl = getActiveSettingsAppsScriptUrl();
-    const getActions = ["getSettings", "loadSettings", "readSettings", "fetchSettings"];
+    const cachedGetAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY);
+    const getActions = Array.from(new Set([cachedGetAct, "getSettings", "loadSettings", "readSettings", "fetchSettings"].filter(Boolean)));
     let cloudSettings = null;
 
     for (const act of getActions) {
@@ -2858,6 +2878,7 @@ async function fetchSettingsFromCloud() {
             try { parsedJson = rawText ? JSON.parse(rawText) : null; } catch (e) { parsedJson = rawText; }
             const extracted = parseCloudSettingsResponse(parsedJson);
             if (extracted) {
+                localStorage.setItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY, act);
                 cloudSettings = extracted;
                 break;
             }
@@ -6795,11 +6816,51 @@ function buildPendingEditDiffSummary(orig, prop) {
 let seenPendingEditIds = new Set();
 let seenDecisionNotifIds = new Set();
 
+function getReadDecisionNotifIdsSet() {
+    const uname = String(currentUser && currentUser.username || 'user').trim().toLowerCase();
+    try {
+        const raw = localStorage.getItem('LTO_READ_DECISIONS_' + uname);
+        if (raw) {
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr)) return new Set(arr);
+        }
+    } catch (e) {}
+    return new Set();
+}
+
+function addReadDecisionNotifIds(ids) {
+    const uname = String(currentUser && currentUser.username || 'user').trim().toLowerCase();
+    const set = getReadDecisionNotifIdsSet();
+    ids.forEach(id => { if (id) set.add(id); });
+    try {
+        localStorage.setItem('LTO_READ_DECISIONS_' + uname, JSON.stringify(Array.from(set).slice(-200)));
+    } catch (e) {}
+}
+
 function getEditApprovalNotificationsList() {
     if (!Array.isArray(AppState.settings.editApprovalNotifications)) {
         AppState.settings.editApprovalNotifications = [];
     }
-    return AppState.settings.editApprovalNotifications;
+    const merged = [];
+    const seen = new Set();
+    const readSet = getReadDecisionNotifIdsSet();
+
+    (AppState.tickets || []).forEach(t => {
+        const dec = t && t.extraData && t.extraData.lastEditDecision;
+        if (dec && dec.id && !seen.has(dec.id)) {
+            seen.add(dec.id);
+            merged.push({ ...dec, read: !!dec.read || readSet.has(dec.id) });
+        }
+    });
+
+    AppState.settings.editApprovalNotifications.forEach(n => {
+        if (n && n.id && !seen.has(n.id)) {
+            seen.add(n.id);
+            merged.push({ ...n, read: !!n.read || readSet.has(n.id) });
+        }
+    });
+
+    return merged;
 }
 
 function getMyApprovalNotifications() {
@@ -6838,36 +6899,27 @@ document.addEventListener('click', (e) => {
 });
 
 async function markApprovalNotificationRead(notifId) {
-    const list = getEditApprovalNotificationsList();
-    const idx = list.findIndex(n => n.id === notifId);
-    if (idx >= 0) {
-        list[idx].read = true;
-        AppState.settings.editApprovalNotifications = list;
-        persistLocalSettingsCache();
-        renderNotificationBellUI();
-        await saveAllSettingsToCloud(true);
-    }
+    addReadDecisionNotifIds([notifId]);
+    const list = (AppState.settings.editApprovalNotifications || []).map(n =>
+        n && n.id === notifId ? { ...n, read: true } : n
+    );
+    AppState.settings.editApprovalNotifications = list;
+    persistLocalSettingsCache();
+    renderNotificationBellUI();
+    saveAllSettingsToCloud(true);
 }
 
 async function markAllApprovalNotificationsRead() {
-    const myUsername = String(currentUser.username || '').trim().toLowerCase();
-    const myAdminNo = String(currentUser.adminNo || deriveOperatorAdminNo(currentUser) || '').trim().toLowerCase();
-    let changed = false;
-    const list = getEditApprovalNotificationsList().map(n => {
-        const tUser = String(n.targetUsername || '').trim().toLowerCase();
-        const tAdmin = String(n.targetAdminNo || '').trim().toLowerCase();
-        if (((myUsername && tUser === myUsername) || (myAdminNo && tAdmin === myAdminNo)) && !n.read) {
-            changed = true;
-            return { ...n, read: true };
-        }
-        return n;
-    });
-    if (changed) {
-        AppState.settings.editApprovalNotifications = list;
-        persistLocalSettingsCache();
-        renderNotificationBellUI();
-        await saveAllSettingsToCloud(true);
-    }
+    const myNotifs = getMyApprovalNotifications();
+    const ids = myNotifs.map(n => n.id).filter(Boolean);
+    addReadDecisionNotifIds(ids);
+    const idSet = new Set(ids);
+    AppState.settings.editApprovalNotifications = (AppState.settings.editApprovalNotifications || []).map(n =>
+        n && idSet.has(n.id) ? { ...n, read: true } : n
+    );
+    persistLocalSettingsCache();
+    renderNotificationBellUI();
+    saveAllSettingsToCloud(true);
 }
 
 function checkIncomingNotificationsPopup() {
@@ -6991,6 +7043,77 @@ function renderNotificationBellUI() {
     }
 }
 
+function getPendingTicketEditsList() {
+    if (!Array.isArray(AppState.settings.pendingTicketEdits)) {
+        AppState.settings.pendingTicketEdits = [];
+    }
+    const merged = [];
+    const seenIds = new Set();
+    const seenKeys = new Set();
+
+    (AppState.tickets || []).forEach(t => {
+        const pe = t && t.extraData && t.extraData.pendingEdit;
+        if (pe && pe.id) {
+            seenIds.add(pe.id);
+            if (pe.ticketKey) seenKeys.add(pe.ticketKey);
+            merged.push(pe);
+        }
+    });
+
+    AppState.settings.pendingTicketEdits.forEach(pe => {
+        if (pe && pe.id && !seenIds.has(pe.id) && (!pe.ticketKey || !seenKeys.has(pe.ticketKey))) {
+            seenIds.add(pe.id);
+            if (pe.ticketKey) seenKeys.add(pe.ticketKey);
+            merged.push(pe);
+        }
+    });
+
+    return merged;
+}
+
+function getTicketApprovalKey(t) {
+    if (!t) return '';
+    return `${String(t.referralNo || '').trim().toLowerCase()}|${String(t.dateReceived || '').trim()}|${String(t.adminNo || '').trim().toLowerCase()}`;
+}
+
+function hasPendingEditForTicket(t) {
+    if (t && t.extraData && t.extraData.pendingEdit) return true;
+    const key = getTicketApprovalKey(t);
+    const rIdx = t && t.rowIndex ? Number(t.rowIndex) : null;
+    return getPendingTicketEditsList().some(req =>
+        (rIdx && req.rowIndex && Number(req.rowIndex) === rIdx) ||
+        (key && req.ticketKey === key)
+    );
+}
+
+function buildPendingEditDiffSummary(orig, prop) {
+    if (!orig || !prop) return 'Ticket details updated';
+    const fields = [
+        ['platform', 'Platform'],
+        ['referralNo', 'Ticket No.'],
+        ['dateReceived', 'Date'],
+        ['category', 'Category'],
+        ['ticketType', 'Type'],
+        ['complainantName', 'Complainant'],
+        ['ticketDetails', 'Details of Ticket'],
+        ['responseDetails', 'Response'],
+        ['actionTaken', 'Action Taken'],
+        ['status', 'Status'],
+        ['remarks', 'Remarks']
+    ];
+    const diffs = [];
+    fields.forEach(([k, label]) => {
+        const v1 = String(orig[k] || '').trim();
+        const v2 = String(prop[k] || '').trim();
+        if (v1 !== v2) {
+            const s1 = v1.length > 40 ? v1.slice(0, 40) + '...' : (v1 || '—');
+            const s2 = v2.length > 40 ? v2.slice(0, 40) + '...' : (v2 || '—');
+            diffs.push(`<span class="text-slate-400">${escapeHtml(label)}:</span> <span class="text-rose-300 line-through">${escapeHtml(s1)}</span> → <span class="text-emerald-300 font-semibold">${escapeHtml(s2)}</span>`);
+        }
+    });
+    return diffs.length > 0 ? diffs.join(' &bull; ') : 'Minor update';
+}
+
 function renderPendingEditApprovalsPanel() {
     renderNotificationBellUI();
     const panel = document.getElementById('pendingEditApprovalsPanel');
@@ -7055,11 +7178,11 @@ async function approvePendingTicketEdit(reqId) {
         return;
     }
     const list = getPendingTicketEditsList();
-    const reqIdx = list.findIndex(r => r.id === reqId);
-    if (reqIdx === -1) return;
-    const req = list[reqIdx];
+    const req = list.find(r => r.id === reqId);
+    if (!req) return;
 
     let targetIdx = AppState.tickets.findIndex(t =>
+        (t.extraData && t.extraData.pendingEdit && t.extraData.pendingEdit.id === reqId) ||
         (req.rowIndex && t.rowIndex && Number(t.rowIndex) === Number(req.rowIndex)) ||
         (req.ticketKey && getTicketApprovalKey(t) === req.ticketKey)
     );
@@ -7070,20 +7193,34 @@ async function approvePendingTicketEdit(reqId) {
         );
     }
 
-    const approvedTicket = { ...req.proposedTicket };
-    list.splice(reqIdx, 1);
-    AppState.settings.pendingTicketEdits = list;
-    const notifList = getEditApprovalNotificationsList();
-    notifList.push({
+    const decisionObj = {
         id: 'NOTIF_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         targetUsername: req.requestedByUsername || '',
         targetAdminNo: req.requestedByAdminNo || '',
-        referralNo: req.referralNo || approvedTicket.referralNo || '',
+        referralNo: req.referralNo || (req.proposedTicket && req.proposedTicket.referralNo) || '',
         decision: 'approved',
         decidedBy: currentUser.name || currentUser.username || 'AdminTL / Super Admin',
         decidedAt: new Date().toISOString(),
         read: false
-    });
+    };
+
+    const existingExtra = (targetIdx >= 0 && AppState.tickets[targetIdx] && AppState.tickets[targetIdx].extraData)
+        ? { ...AppState.tickets[targetIdx].extraData }
+        : {};
+    const proposedExtra = (req.proposedTicket && req.proposedTicket.extraData) ? { ...req.proposedTicket.extraData } : {};
+    const cleanExtra = { ...existingExtra, ...proposedExtra };
+    delete cleanExtra.pendingEdit;
+    cleanExtra.lastEditDecision = decisionObj;
+
+    const approvedTicket = {
+        ...(req.proposedTicket || {}),
+        rowIndex: (targetIdx >= 0 && AppState.tickets[targetIdx]) ? AppState.tickets[targetIdx].rowIndex : req.rowIndex,
+        extraData: cleanExtra
+    };
+
+    AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r.id !== reqId);
+    const notifList = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
+    notifList.push(decisionObj);
     AppState.settings.editApprovalNotifications = notifList.slice(-100);
     await saveAllSettingsToCloud(true);
 
@@ -7103,18 +7240,20 @@ function rejectPendingTicketEdit(reqId) {
         return;
     }
     const list = getPendingTicketEditsList();
-    const reqIdx = list.findIndex(r => r.id === reqId);
-    if (reqIdx === -1) return;
-    const req = list[reqIdx];
+    const req = list.find(r => r.id === reqId);
+    if (!req) return;
 
     showSystemConfirm(
         "Disapprove Ticket Edit",
         `Disapprove the edit request for Ticket #${req.referralNo || 'N/A'} by ${req.requestedByName || req.requestedByUsername}?`,
         async () => {
-            const curList = getPendingTicketEditsList().filter(r => r.id !== reqId);
-            AppState.settings.pendingTicketEdits = curList;
-            const notifList = getEditApprovalNotificationsList();
-            notifList.push({
+            let targetIdx = AppState.tickets.findIndex(t =>
+                (t.extraData && t.extraData.pendingEdit && t.extraData.pendingEdit.id === reqId) ||
+                (req.rowIndex && t.rowIndex && Number(t.rowIndex) === Number(req.rowIndex)) ||
+                (req.ticketKey && getTicketApprovalKey(t) === req.ticketKey)
+            );
+
+            const decisionObj = {
                 id: 'NOTIF_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
                 targetUsername: req.requestedByUsername || '',
                 targetAdminNo: req.requestedByAdminNo || '',
@@ -7123,9 +7262,23 @@ function rejectPendingTicketEdit(reqId) {
                 decidedBy: currentUser.name || currentUser.username || 'AdminTL / Super Admin',
                 decidedAt: new Date().toISOString(),
                 read: false
-            });
+            };
+
+            AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r.id !== reqId);
+            const notifList = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
+            notifList.push(decisionObj);
             AppState.settings.editApprovalNotifications = notifList.slice(-100);
             await saveAllSettingsToCloud(true);
+
+            if (targetIdx >= 0 && AppState.tickets[targetIdx]) {
+                const orig = AppState.tickets[targetIdx];
+                const cleanExtra = { ...(orig.extraData || {}) };
+                delete cleanExtra.pendingEdit;
+                cleanExtra.lastEditDecision = decisionObj;
+                const clearedTicket = { ...orig, extraData: cleanExtra };
+                await commitTicketSubmission(clearedTicket, true, targetIdx, true);
+            }
+
             renderPendingEditApprovalsPanel();
             renderTable();
             showToast("Ticket edit request disapproved and admin notified.");
@@ -7141,10 +7294,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
         const targetRowIdx = origTicket && origTicket.rowIndex ? origTicket.rowIndex : (idx >= 0 ? idx + 2 : null);
         newTicket.rowIndex = targetRowIdx;
         const tKey = getTicketApprovalKey(origTicket || newTicket);
-        const list = getPendingTicketEditsList().filter(r =>
-            !(tKey && r.ticketKey === tKey && String(r.requestedByUsername || '').toLowerCase() === String(currentUser.username || '').toLowerCase())
-        );
-        list.push({
+        const pendingEditObj = {
             id: 'EDIT_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
             ticketKey: tKey,
             rowIndex: targetRowIdx,
@@ -7153,12 +7303,32 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
             requestedByName: currentUser.name || currentUser.username || '',
             requestedByAdminNo: currentUser.adminNo || deriveOperatorAdminNo(currentUser) || '',
             requestedAt: new Date().toISOString(),
-            originalTicket: origTicket ? { ...origTicket } : null,
-            proposedTicket: { ...newTicket }
-        });
+            originalTicket: origTicket ? { ...origTicket, extraData: { ...(origTicket.extraData || {}) } } : null,
+            proposedTicket: { ...newTicket, extraData: { ...(newTicket.extraData || {}) } }
+        };
+        if (pendingEditObj.originalTicket && pendingEditObj.originalTicket.extraData) {
+            delete pendingEditObj.originalTicket.extraData.pendingEdit;
+        }
+        const list = (AppState.settings.pendingTicketEdits || []).filter(r =>
+            !(tKey && r.ticketKey === tKey && String(r.requestedByUsername || '').toLowerCase() === String(currentUser.username || '').toLowerCase())
+        );
+        list.push(pendingEditObj);
         AppState.settings.pendingTicketEdits = list;
+        persistLocalSettingsCache();
+
+        const baseOrig = origTicket ? { ...origTicket } : { ...newTicket };
+        const ticketWithPendingFlag = {
+            ...baseOrig,
+            rowIndex: targetRowIdx,
+            extraData: {
+                ...(baseOrig.extraData || {}),
+                pendingEdit: pendingEditObj
+            }
+        };
+
         lastTicketModalDraft = null;
         document.getElementById('ticketModal').style.display = 'none';
+        await commitTicketSubmission(ticketWithPendingFlag, true, idx, true);
         await saveAllSettingsToCloud(true);
         renderPendingEditApprovalsPanel();
         renderTable();
@@ -7487,8 +7657,8 @@ function renderTable() {
         userColorMap[currentUser.username.toLowerCase()] = currentUser.logColor;
     }
 
+    const rowsHtmlParts = [];
     filtered.forEach((t, idx) => {
-        const tr = document.createElement('tr');
         const isClosed = t.status && t.status.toLowerCase() === 'closed';
         const badgeClass = isClosed ? 'badge-closed' : 'badge-pending';
         const statusText = t.status || 'Closed';
@@ -7503,13 +7673,13 @@ function renderTable() {
         }
 
         const isPendingRow = !isClosed;
+        let trClassAttr = '';
+        let trStyleAttr = '';
         if (isPendingRow) {
-            tr.classList.add('row-status-pending');
-            tr.style.backgroundColor = 'rgba(220, 38, 38, 0.22)';
-            tr.style.borderLeft = '4px solid #ef4444';
+            trClassAttr = ' class="row-status-pending"';
+            trStyleAttr = ' style="background-color: rgba(220, 38, 38, 0.22); border-left: 4px solid #ef4444;"';
         } else if (rowColor && rowColor !== 'Default') {
-            tr.style.backgroundColor = rowColor + '42';
-            tr.style.borderLeft = `4px solid ${rowColor}`;
+            trStyleAttr = ` style="background-color: ${escapeHtml(rowColor)}42; border-left: 4px solid ${escapeHtml(rowColor)};"`;
         }
 
         const is24hActive = !isClosed && !!(t.is24Hours || (t.extraData && t.extraData.is24Hours));
@@ -7570,9 +7740,9 @@ function renderTable() {
             <td class="text-[11px] text-slate-400 italic">${escapeHtml(t.remarks)}</td>
         `;
 
-        tr.innerHTML = rowCellsHtml;
-        tbody.appendChild(tr);
+        rowsHtmlParts.push(`<tr${trClassAttr}${trStyleAttr}>${rowCellsHtml}</tr>`);
     });
+    tbody.innerHTML = rowsHtmlParts.join('');
 }
 
 function getScopedTicketsForStats() {
