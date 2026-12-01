@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby3z2m4DF2KW22E4nRtx5zNC0ziQ7uKsLNFpYYtvlIe23qno8Ilm0QGEBT7YjruM7zH/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -7739,6 +7739,9 @@ async function deleteTicket(idx) {
         updateKPIs();
         render24HourReminderBanner();
 
+        activeCloudWriteCount++;
+        lastCloudWriteAt = Date.now();
+        updateSyncStatusBadge("syncing");
         try {
             const response = await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
                 method: "POST",
@@ -7748,10 +7751,13 @@ async function deleteTicket(idx) {
                     sheet: getActiveLogsWorksheetName(),
                     rowIndex: targetRowIdx,
                     row: targetRowIdx,
-                    referralNo: t.referralNo,
-                    ticketNo: t.referralNo
+                    referralNo: t.referralNo || "",
+                    ticketNo: t.referralNo || "",
+                    dateReceived: t.dateReceived || "",
+                    complainantName: t.complainantName || "",
+                    adminNo: t.adminNo || ""
                 })
-            }, 2);
+            }, 1);
             const rawText = await response.text();
             let resData = {};
             try { resData = rawText ? JSON.parse(rawText) : {}; } catch (e) { resData = {}; }
@@ -7761,10 +7767,14 @@ async function deleteTicket(idx) {
             }
             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
             showToast("Ticket deleted and synced to Google Sheets.");
+            showCloudSyncSuccessBanner("Cloud Sync Successful", `Ticket #${t.referralNo || ''} deleted from Google Sheets.`);
         } catch(e) {
             console.warn("Delete cloud sync failed:", e);
             updateSyncStatusBadge("error");
             showToast("Ticket removed locally; cloud delete failed.");
+        } finally {
+            lastCloudWriteAt = Date.now();
+            activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
         }
     });
 }
