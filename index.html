@@ -60,12 +60,21 @@
         width: 100% !important;
         margin: 0 !important;
     }
-    .report-landscape-page {
-        max-width: none !important;
+    body.printing-report #endorseLetterPrintArea,
+    body.printing-master-landscape #endorseLetterPrintArea {
+        max-width: 100% !important;
         width: 100% !important;
+        margin: 0 auto !important;
+    }
+    .report-landscape-page {
+        max-width: 78% !important;
+        width: 78% !important;
+        margin-left: auto !important;
+        margin-right: auto !important;
         box-shadow: none !important;
         border-radius: 0 !important;
-        page-break-inside: auto;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
     }
 }
 
@@ -128,7 +137,7 @@
                 ✅ Cloud: Synchronized
             </div>
 
-            <button type="button" onclick="fetchAllCloudData()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
+            <button id="btnSyncNow" type="button" onclick="fetchAllCloudData()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
                 <span>🔄</span> <span>Sync Now</span>
             </button>
 
@@ -1232,6 +1241,7 @@
                 <div>
                     <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Letter Font</label>
                     <select id="endFontFamily" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white">
+                        <option value="font-arial" selected>Arial</option>
                         <option value="font-sans">Sans Serif</option>
                         <option value="font-serif">Serif</option>
                     </select>
@@ -1631,6 +1641,15 @@
         <p id="systemModalMessage" class="text-slate-300 whitespace-pre-line leading-relaxed"></p>
         <div id="systemModalButtons" class="flex justify-end gap-2 pt-2"></div>
     </div>
+</div>
+
+<div id="cloudSyncSuccessBanner" role="status" aria-live="polite" class="no-print hidden fixed top-4 left-1/2 -translate-x-1/2 z-[95] w-[92vw] max-w-md rounded-xl border border-emerald-500/60 bg-slate-900/95 backdrop-blur-md text-slate-100 shadow-2xl px-4 py-3 flex items-start gap-3">
+    <div class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 text-base shrink-0">✅</div>
+    <div class="flex-1 min-w-0">
+        <div id="cloudSyncBannerTitle" class="text-xs font-extrabold text-emerald-400 tracking-wide">Cloud Sync Successful</div>
+        <div id="cloudSyncBannerMessage" class="text-[11px] text-slate-200 mt-0.5 leading-snug">All cloud settings, schedules, and logs synchronized successfully.</div>
+    </div>
+    <button type="button" onclick="hideCloudSyncSuccessBanner()" class="text-slate-400 hover:text-white text-xs font-bold px-1.5 py-0.5 rounded cursor-pointer" aria-label="Close">✕</button>
 </div>
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>

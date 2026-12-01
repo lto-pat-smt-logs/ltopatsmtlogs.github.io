@@ -61,14 +61,14 @@ const DEFAULT_REPORT_COLUMNS = {
     colRegResolved: "RESOLVED",
     colRegPending: "PENDING",
 
-    hdrCoEndorsed: "TOTAL CONCERNS ENDORSED TO CO OFFICES",
+    hdrCoEndorsed: "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE",
     colCoOffice: "CO OFFICE"
 };
 
 const STANDARD_ENDORSEMENT_TEMPLATE_FIELDS = {
     letterDate: "{todayDate}",
-    salutation: "Dear Director {chiefLastName},",
-    opening: "This is to respectfully endorse to your Office, the <strong>{ticketSubjectTerm}</strong> {briefDescription}, filed by <strong>{complainantName}</strong>, initially lodged through <strong>{platform}</strong>{forwardedClause} on <strong>{dateReceivedFormatted}</strong>. Please see the attached file for your reference.",
+    salutation: "Dear <strong>{salutationTitle} {chiefLastName},</strong>",
+    opening: "This is to respectfully endorse to your Office the <strong>{ticketSubjectTerm}</strong> {briefDescription}, filed by <strong>{complainantName}</strong>, lodged through <strong>{platform}</strong>{forwardedClause} on <strong>{dateReceivedFormatted}</strong>. Please see the attached file for your reference.",
     showCause: "Without prejudice to the exercise of your Office's authority, should the complaint be found to have sufficient merit, the issuance of the appropriate Show Cause Order may be considered in accordance with existing laws, rules, regulations, and applicable LTO issuances.",
     deadline: "Pursuant to the operational guidelines, and the provisions stated in Section 8 (Accountability of Heads of Offices and Agencies) of Republic Act No. 11032 or the Ease of Doing Business and Efficient Government Service Delivery (EODB EGSD) Act of 2018, we would like to respectfully request your office <strong>to respond on {dueDate} or within (20) twenty working days from the date this letter was received</strong> citing the Ticket Reference No. <strong>{ticketRefNo}</strong>.",
     furnishedReq: "In addition, we kindly request that a copy of your response or action taken be furnished to the client and to the Offices listed below for monitoring and record-keeping purposes.\n\nFor your information and action deemed necessary.",
@@ -426,10 +426,14 @@ function getDefaultSettingsObject() {
 }
 
 function getReportColumnsConfig() {
-    return {
+    const merged = {
         ...DEFAULT_REPORT_COLUMNS,
         ...(AppState.settings?.reportColumns || {})
     };
+    if (!merged.hdrCoEndorsed || merged.hdrCoEndorsed === "TOTAL CONCERNS ENDORSED TO CO OFFICES") {
+        merged.hdrCoEndorsed = "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE";
+    }
+    return merged;
 }
 
 function readReportColumnsFromInputs() {
@@ -1205,6 +1209,18 @@ function formatDayMonthYear(dateInput) {
     return `${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+function formatDueDateWithWeekday(dateStr) {
+    const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let d = new Date(String(dateStr || ""));
+    if (!d || isNaN(d.getTime())) {
+        const iso = mmddyyyyToISO(String(dateStr || "").trim());
+        d = new Date(iso + "T12:00:00");
+    }
+    if (!d || isNaN(d.getTime())) return String(dateStr || "");
+    return `${weekdays[d.getDay()]}, ${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 function replaceEndorsementTokens(text, dataMap) {
     let out = String(text || "");
     Object.keys(dataMap).forEach((key) => {
@@ -1228,9 +1244,9 @@ function buildStandardLetterHeaderHtml() {
         <div class="flex items-center justify-start gap-4 pb-2">
             ${logosHtml}
             <div class="text-left leading-tight">
-                <p class="text-[11px] font-semibold text-slate-700">${escapeHtml(cfg.republic || "Republic of the Philippines")}</p>
-                <p class="text-[11px] font-semibold text-slate-700">${escapeHtml(cfg.department || "Department of Transportation")}</p>
-                <p class="text-sm font-extrabold text-slate-900 tracking-tight uppercase">${escapeHtml(cfg.agency || "LAND TRANSPORTATION OFFICE")}</p>
+                <p class="text-[12px] font-normal text-black">${escapeHtml(cfg.republic || "Republic of the Philippines")}</p>
+                <p class="text-[12px] font-normal text-black">${escapeHtml(cfg.department || "Department of Transportation")}</p>
+                <p class="text-[13px] font-bold text-black tracking-tight uppercase">${escapeHtml(cfg.agency || "LAND TRANSPORTATION OFFICE")}</p>
             </div>
         </div>
     `;
@@ -1252,10 +1268,10 @@ function renderStandardEndorsementLetterHtml(dataMap, formOverride = null) {
         const email = parts[2] || "";
         if (!title && !sub && !email) return "";
         return `
-            <li class="mb-2">
-                ${title ? `<div class="font-extrabold text-slate-900 uppercase text-[11px]">${title}</div>` : ""}
-                ${sub ? `<div class="text-[11px] text-slate-700">${sub}</div>` : ""}
-                ${email ? `<div class="text-[11px] text-blue-700 underline">${email}</div>` : ""}
+            <li class="mb-1.5">
+                ${title ? `<div class="font-bold text-black uppercase text-[9.5px] leading-tight">${title}</div>` : ""}
+                ${sub ? `<div class="text-[9.5px] text-black leading-tight">${sub}</div>` : ""}
+                ${email ? `<div class="text-[9.5px] text-blue-700 underline leading-tight">${email}</div>` : ""}
             </li>
         `;
     }).join("");
@@ -1267,10 +1283,10 @@ function renderStandardEndorsementLetterHtml(dataMap, formOverride = null) {
         .join("");
 
     const sigBlock = dataMap.signatureBlock || `
-        <div class="font-bold text-xs text-slate-800 pl-6 mb-1">[SIGNED]</div>
-        <p class="font-extrabold uppercase text-xs text-slate-900">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
-        <p class="text-slate-800 text-xs">${replaceEndorsementTokens(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle, dataMap)}</p>
-        <p class="text-slate-700 text-xs">${replaceEndorsementTokens(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice, dataMap)}</p>
+        <div class="text-[12px] text-black pl-8 mb-0.5">[SIGNED]</div>
+        <p class="font-bold uppercase text-[12px] text-black leading-tight">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
+        <p class="text-black text-[12px] leading-tight">${replaceEndorsementTokens(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle, dataMap)}</p>
+        <p class="text-black text-[12px] leading-tight">${replaceEndorsementTokens(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice, dataMap)}</p>
     `;
 
     const showCauseHtml = (dataMap.includeShowCause !== false && String(formCfg.showCause || "").trim() !== "")
@@ -1297,8 +1313,8 @@ function renderStandardEndorsementLetterHtml(dataMap, formOverride = null) {
                 <div class="pt-5">${sigBlock}</div>
             </div>
             <div class="pt-4">
-                <p class="text-[11px] font-bold text-slate-800 mb-1.5">Copy furnished:</p>
-                <ul class="list-disc pl-5 space-y-1">${furnishedHtml}</ul>
+                <p class="text-[9.5px] text-black mb-1">Copy furnished:</p>
+                <ul class="list-disc pl-6 space-y-1">${furnishedHtml}</ul>
             </div>
         </div>
         ${dataMap.attachmentHtml || ""}
@@ -1404,19 +1420,23 @@ async function saveOffDatesStorage(syncCloud = true) {
     }
 }
 
-async function fetchOffDatesFromCloud() {
+async function fetchOffDatesFromCloud(options = {}) {
     try {
-        const resp = await fetch(getActiveSettingsAppsScriptUrl() + "?action=getOffDates&t=" + Date.now(), { mode: 'cors' });
-        if (!resp.ok) return;
+        const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl() + "?action=getOffDates&t=" + Date.now(), { method: 'GET' }, 12000);
+        if (!resp.ok) return false;
         const result = await resp.json();
         if (Array.isArray(result)) {
             const merged = Array.from(new Set([...AppState.toggledOffDates, ...result.filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))])).sort();
             AppState.toggledOffDates = merged;
             localStorage.setItem(OFF_DATES_STORAGE_KEY, JSON.stringify(AppState.toggledOffDates));
-            renderCalcCalendar();
-            renderSavedOffDatesSummary();
+            if (!options.skipRender) {
+                renderCalcCalendar();
+                renderSavedOffDatesSummary();
+            }
+            return true;
         }
     } catch (e) {}
+    return false;
 }
 
 function setCalcDateValue(isoStr) {
@@ -2051,6 +2071,51 @@ function showToast(msg) {
     setTimeout(() => toast.remove(), 2500);
 }
 
+let cloudSyncBannerTimer = null;
+let isManualCloudSyncing = false;
+
+function hideCloudSyncSuccessBanner() {
+    const banner = document.getElementById('cloudSyncSuccessBanner');
+    if (!banner) return;
+    banner.classList.add('hidden');
+    banner.classList.remove('sync-banner-animate');
+    if (cloudSyncBannerTimer) {
+        clearTimeout(cloudSyncBannerTimer);
+        cloudSyncBannerTimer = null;
+    }
+}
+
+function showCloudSyncSuccessBanner(title = "Cloud Sync Successful", message = "All cloud settings, schedules, and logs synchronized successfully.", durationMs = 4500) {
+    const banner = document.getElementById('cloudSyncSuccessBanner');
+    if (!banner) return;
+    const titleEl = document.getElementById('cloudSyncBannerTitle');
+    const msgEl = document.getElementById('cloudSyncBannerMessage');
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    banner.classList.remove('hidden', 'sync-banner-animate');
+    void banner.offsetWidth;
+    banner.classList.add('sync-banner-animate');
+    if (cloudSyncBannerTimer) clearTimeout(cloudSyncBannerTimer);
+    cloudSyncBannerTimer = setTimeout(() => {
+        hideCloudSyncSuccessBanner();
+    }, durationMs);
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        return await fetch(url, {
+            ...options,
+            mode: 'cors',
+            cache: 'no-store',
+            ...(controller ? { signal: controller.signal } : {})
+        });
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 function executeSystemLogout() {
     persistLocalSettingsCache();
     saveOffDatesStorage(false);
@@ -2271,40 +2336,56 @@ async function flushPendingSyncQueue(silent = true) {
 
     isFlushingSyncQueue = true;
     updateSyncStatusBadge("syncing");
+    let syncedCount = 0;
+    let rowIndexUpdated = false;
     try {
-        for (const qItem of queue) {
-            const storageKey = qItem.isEditing ? LAST_WORKING_UPDATE_ACTION_KEY : LAST_WORKING_ADD_ACTION_KEY;
-            const cachedAction = localStorage.getItem(storageKey);
-            const actionCandidates = Array.from(new Set(
-                (qItem.isEditing
-                    ? [cachedAction, "updateLog", "updateTicket", "update", "editLog", "edit", "saveLog", "save"]
-                    : [cachedAction, "addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append", "saveLog", "save"]
-                ).filter(Boolean)
-            ));
+        const CHUNK_SIZE = 3;
+        for (let i = 0; i < queue.length; i += CHUNK_SIZE) {
+            const chunk = queue.slice(i, i + CHUNK_SIZE);
+            await Promise.all(chunk.map(async (qItem) => {
+                const storageKey = qItem.isEditing ? LAST_WORKING_UPDATE_ACTION_KEY : LAST_WORKING_ADD_ACTION_KEY;
+                const cachedAction = localStorage.getItem(storageKey);
+                const actionCandidates = Array.from(new Set(
+                    (qItem.isEditing
+                        ? [cachedAction, "updateLog", "updateTicket", "update", "editLog", "edit", "saveLog", "save"]
+                        : [cachedAction, "addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append", "saveLog", "save"]
+                    ).filter(Boolean)
+                ));
 
-            for (const act of actionCandidates) {
-                try {
-                    const { resData, errMsg } = await sendTicketPayloadToAppsScript(act, qItem.targetRowIdx, qItem.ticketObj);
-                    if (!errMsg) {
-                        localStorage.setItem(storageKey, act);
-                        removePendingTicketSync(qItem.clientKey);
-                        const savedIdx = AppState.tickets.findIndex(item =>
-                            String(item.referralNo || '').trim().toLowerCase() === String(qItem.ticketObj.referralNo || '').trim().toLowerCase()
-                        );
-                        if (savedIdx >= 0 && resData && resData.rowIndex) {
-                            AppState.tickets[savedIdx].rowIndex = resData.rowIndex;
-                            saveStorage();
+                for (const act of actionCandidates) {
+                    try {
+                        const { resData, errMsg } = await sendTicketPayloadToAppsScript(act, qItem.targetRowIdx, qItem.ticketObj);
+                        if (!errMsg) {
+                            localStorage.setItem(storageKey, act);
+                            removePendingTicketSync(qItem.clientKey);
+                            syncedCount++;
+                            const savedIdx = AppState.tickets.findIndex(item =>
+                                String(item.referralNo || '').trim().toLowerCase() === String(qItem.ticketObj.referralNo || '').trim().toLowerCase()
+                            );
+                            if (savedIdx >= 0 && resData && resData.rowIndex) {
+                                AppState.tickets[savedIdx].rowIndex = resData.rowIndex;
+                                rowIndexUpdated = true;
+                            }
+                            if (!silent) {
+                                showToast(`Queued entry ${qItem.ticketObj.referralNo} synchronized with Google Sheets.`);
+                            }
+                            break;
                         }
-                        if (!silent) {
-                            showToast(`Queued entry ${qItem.ticketObj.referralNo} synchronized with Google Sheets.`);
+                        if (!isUnknownActionErrorMessage(errMsg)) {
+                            break;
                         }
-                        break;
-                    }
-                    if (!isUnknownActionErrorMessage(errMsg)) {
-                        break;
-                    }
-                } catch (e) {}
-            }
+                    } catch (e) {}
+                }
+            }));
+        }
+        if (rowIndexUpdated) {
+            saveStorage();
+        }
+        if (syncedCount > 0 && loadPendingSyncQueue().length === 0 && !isManualCloudSyncing) {
+            showCloudSyncSuccessBanner(
+                "Cloud Sync Successful",
+                `${syncedCount} queued ticket${syncedCount > 1 ? 's' : ''} synchronized with Google Sheets.`
+            );
         }
     } finally {
         isFlushingSyncQueue = false;
@@ -2319,11 +2400,9 @@ async function syncSharedCloudSettingsQuietly() {
     const getActions = Array.from(new Set([cachedGetAct, "getSettings", "loadSettings", "readSettings", "fetchSettings"].filter(Boolean)));
     for (const act of getActions) {
         try {
-            const response = await fetch(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
-                method: "GET",
-                mode: "cors",
-                cache: "no-store"
-            });
+            const response = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
+                method: "GET"
+            }, 10000);
             if (!response.ok) continue;
             const rawText = await response.text();
             let parsedJson = null;
@@ -2368,7 +2447,7 @@ let realtimePollCycleCount = 0;
 let isPollingRealtime = false;
 
 async function pollRealtimeUpdates() {
-    if (isSavingTicket || isFlushingSyncQueue || isPollingRealtime) return;
+    if (isSavingTicket || isFlushingSyncQueue || isPollingRealtime || isManualCloudSyncing) return;
     if (loadPendingSyncQueue().length > 0) return;
 
     const ticketModalOpen = document.getElementById('ticketModal')?.style.display === 'flex';
@@ -2380,8 +2459,8 @@ async function pollRealtimeUpdates() {
     isPollingRealtime = true;
     realtimePollCycleCount++;
     try {
-        const shouldCheckSettings = (realtimePollCycleCount % 2 === 1);
-        const logsPromise = fetch(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { mode: 'cors', cache: 'no-store' });
+        const shouldCheckSettings = (realtimePollCycleCount % 5 === 1);
+        const logsPromise = fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 10000);
         const settingsPromise = shouldCheckSettings ? syncSharedCloudSettingsQuietly() : Promise.resolve(false);
         const usersPromise = shouldCheckSettings ? fetchUsersFromCloud().then(() => checkScheduledPortalAssignment()) : Promise.resolve();
 
@@ -2569,17 +2648,19 @@ async function initSystem() {
     updateSyncStatusBadge("syncing");
 
     (async () => {
+        const syncStartedAt = performance.now();
         try {
             await flushPendingSyncQueue(true);
-            await Promise.all([
-                fetchSettingsFromCloud(),
-                fetchUsersFromCloud(),
-                fetchFromGoogleSheets(),
-                fetchOffDatesFromCloud()
+            const [, , logsOk] = await Promise.all([
+                fetchSettingsFromCloud({ skipRender: true }),
+                fetchUsersFromCloud({ skipRender: true }),
+                fetchFromGoogleSheets({ skipRender: true }),
+                fetchOffDatesFromCloud({ skipRender: true })
             ]);
             applyThemeMode(getCurrentColorMode());
             checkScheduledPortalAssignment();
             applyDefaultViewScopeForUser();
+            loadReportConfigToUI();
             populateEnhancedSettingsUI();
             populateDropdowns();
             renderTable();
@@ -2592,6 +2673,16 @@ async function initSystem() {
             renderCalcCalendar();
             renderSavedOffDatesSummary();
             render24HourReminderBanner();
+            checkIncomingNotificationsPopup();
+            renderNotificationBellUI();
+            updateUIPrivileges();
+            if (logsOk && loadPendingSyncQueue().length === 0) {
+                const elapsedSec = ((performance.now() - syncStartedAt) / 1000).toFixed(1);
+                showCloudSyncSuccessBanner(
+                    "Cloud Sync Successful",
+                    `Connected & synchronized with Google Sheets (${AppState.tickets.length} logs) in ${elapsedSec}s.`
+                );
+            }
         } finally {
             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
         }
@@ -2607,32 +2698,62 @@ async function initSystem() {
 }
 
 async function fetchAllCloudData() {
-    updateSyncStatusBadge("syncing");
-    await flushPendingSyncQueue(false);
-    if (hasPendingSettingsSync()) {
-        await saveAllSettingsToCloud(true);
+    if (isManualCloudSyncing) return;
+    isManualCloudSyncing = true;
+    const syncStartedAt = performance.now();
+    const syncBtn = document.getElementById('btnSyncNow');
+    const originalBtnHtml = syncBtn ? syncBtn.innerHTML : '';
+    if (syncBtn) {
+        syncBtn.disabled = true;
+        syncBtn.innerHTML = '<span>🔄</span> <span>Syncing...</span>';
     }
-    await Promise.all([
-        fetchSettingsFromCloud(),
-        fetchUsersFromCloud(),
-        fetchFromGoogleSheets(),
-        fetchOffDatesFromCloud()
-    ]);
-    applyThemeMode(getCurrentColorMode());
-    checkScheduledPortalAssignment();
-    loadReportConfigToUI();
-    populateEnhancedSettingsUI();
-    populateDropdowns();
-    renderTable();
-    renderDirectoryTable();
-    renderTemplateEditorUI();
-    renderUsersTable();
-    renderSettingsTables();
-    renderCalcCalendar();
-    renderSavedOffDatesSummary();
-    updateUIPrivileges();
-    updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
-    showToast("All cloud settings, schedules, and logs synchronized successfully.");
+    updateSyncStatusBadge("syncing");
+    try {
+        await flushPendingSyncQueue(false);
+        const [, , logsOk] = await Promise.all([
+            fetchSettingsFromCloud({ skipRender: true }),
+            fetchUsersFromCloud({ skipRender: true }),
+            fetchFromGoogleSheets({ skipRender: true }),
+            fetchOffDatesFromCloud({ skipRender: true })
+        ]);
+        applyThemeMode(getCurrentColorMode());
+        checkScheduledPortalAssignment();
+        loadReportConfigToUI();
+        populateEnhancedSettingsUI();
+        populateDropdowns();
+        renderTable();
+        renderDirectoryTable();
+        renderTemplateEditorUI();
+        renderUsersTable();
+        renderSettingsTables();
+        updateKPIs();
+        renderCalcCalendar();
+        renderSavedOffDatesSummary();
+        render24HourReminderBanner();
+        checkIncomingNotificationsPopup();
+        renderNotificationBellUI();
+        updateUIPrivileges();
+        const hasQueued = loadPendingSyncQueue().length > 0 || hasPendingSettingsSync();
+        updateSyncStatusBadge(hasQueued ? "queued" : (logsOk === false ? "error" : "synced"));
+        const elapsedSec = ((performance.now() - syncStartedAt) / 1000).toFixed(1);
+        if (logsOk !== false && !hasQueued) {
+            showCloudSyncSuccessBanner(
+                "Cloud Sync Successful",
+                `All cloud settings, schedules, and logs (${AppState.tickets.length}) synchronized in ${elapsedSec}s.`
+            );
+            showToast("All cloud settings, schedules, and logs synchronized successfully.");
+        } else if (hasQueued) {
+            showToast("Some local changes are still queued for Google Sheets sync.");
+        } else {
+            showToast("⚠️ Cloud sync completed with warnings. Please check connection.");
+        }
+    } finally {
+        isManualCloudSyncing = false;
+        if (syncBtn) {
+            syncBtn.disabled = false;
+            syncBtn.innerHTML = originalBtnHtml;
+        }
+    }
 }
 
 function parseTimeToMinutes(timeStr) {
@@ -2854,7 +2975,7 @@ function parseCloudSettingsResponse(rawResult) {
     return null;
 }
 
-async function fetchSettingsFromCloud() {
+async function fetchSettingsFromCloud(options = {}) {
     loadLocalSettingsCache();
     if (hasPendingSettingsSync()) {
         await saveAllSettingsToCloud(true);
@@ -2867,11 +2988,9 @@ async function fetchSettingsFromCloud() {
 
     for (const act of getActions) {
         try {
-            const response = await fetch(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
-                method: "GET",
-                mode: "cors",
-                cache: "no-store"
-            });
+            const response = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
+                method: "GET"
+            }, 10000);
             if (!response.ok) continue;
             const rawText = await response.text();
             let parsedJson = null;
@@ -2908,12 +3027,14 @@ async function fetchSettingsFromCloud() {
     persistLocalSettingsCache();
     mergePortalSchedulesIntoUsers();
     checkScheduledPortalAssignment();
-    loadReportConfigToUI();
-    renderTemplateEditorUI();
-    renderUsersTable();
-    checkIncomingNotificationsPopup();
-    renderNotificationBellUI();
-    updateUIPrivileges();
+    if (!options.skipRender) {
+        loadReportConfigToUI();
+        renderTemplateEditorUI();
+        renderUsersTable();
+        checkIncomingNotificationsPopup();
+        renderNotificationBellUI();
+        updateUIPrivileges();
+    }
 }
 
 async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPayload) {
@@ -2991,7 +3112,10 @@ async function saveAllSettingsToCloud(silent = false) {
 
     if (synced) {
         updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
-        if (!silent) showToast("Settings saved and synced to Google Sheets.");
+        if (!silent) {
+            showToast("Settings saved and synced to Google Sheets.");
+            showCloudSyncSuccessBanner("Cloud Sync Successful", "Settings saved and synchronized with Google Sheets.");
+        }
     } else {
         updateSyncStatusBadge("queued");
         if (!silent) {
@@ -3002,9 +3126,9 @@ async function saveAllSettingsToCloud(silent = false) {
     return synced;
 }
 
-async function fetchFromGoogleSheets() {
+async function fetchFromGoogleSheets(options = {}) {
     try {
-        let response = await fetch(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { mode: 'cors' });
+        let response = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 14000);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         let result = await response.json();
         if (Array.isArray(result)) {
@@ -3013,39 +3137,54 @@ async function fetchFromGoogleSheets() {
                 validRows.map((item, idx) => normalizeTicketObject(item, idx))
             );
             saveStorage();
-            renderTable();
-            updateKPIs();
-            if (document.getElementById('viewReports')?.style.display !== 'none' && document.getElementById('repStartDate')?.value && document.getElementById('repEndDate')?.value) {
-                generateReport();
-            }
-            if (document.getElementById('viewAccomplishment')?.style.display !== 'none') {
-                generateAccomplishmentReport();
+            if (!options.skipRender) {
+                renderTable();
+                updateKPIs();
+                if (document.getElementById('viewReports')?.style.display !== 'none' && document.getElementById('repStartDate')?.value && document.getElementById('repEndDate')?.value) {
+                    generateReport();
+                }
+                if (document.getElementById('viewAccomplishment')?.style.display !== 'none') {
+                    generateAccomplishmentReport();
+                }
             }
             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+            return true;
         }
     } catch(e) {
         loadStorage();
         AppState.tickets = mergeQueuedTicketsIntoList(AppState.tickets);
-        renderTable();
-        updateKPIs();
+        if (!options.skipRender) {
+            renderTable();
+            updateKPIs();
+        }
         updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "error");
     }
+    return false;
 }
 
-async function fetchUsersFromCloud() {
+async function fetchUsersFromCloud(options = {}) {
     try {
-        let response = await fetch(getActiveSettingsAppsScriptUrl() + "?action=getUsers&sheet=Users&t=" + Date.now(), { mode: 'cors' });
-        if (!response.ok) return;
+        let response = await fetchWithTimeout(getActiveSettingsAppsScriptUrl() + "?action=getUsers&sheet=Users&t=" + Date.now(), { method: 'GET' }, 10000);
+        if (!response.ok) return false;
         let result = await response.json();
         const rawList = Array.isArray(result) ? result : (result && Array.isArray(result.users) ? result.users : []);
         if (rawList.length > 0) {
+            const prevUsersJson = localStorage.getItem('LTO_CPAO_USERS_2026') || '';
             AppState.users = rawList;
             mergePortalSchedulesIntoUsers();
-            localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(AppState.users));
+            const nextUsersJson = JSON.stringify(AppState.users);
+            const changed = prevUsersJson !== nextUsersJson;
+            if (changed) {
+                localStorage.setItem('LTO_CPAO_USERS_2026', nextUsersJson);
+            }
             checkScheduledPortalAssignment();
-            renderUsersTable();
+            if (changed && !options.skipRender) {
+                renderUsersTable();
+            }
+            return true;
         }
     } catch(e) {}
+    return false;
 }
 
 function normalizeTicketObject(raw, idx) {
@@ -4249,6 +4388,7 @@ function updateTemplateLivePreview() {
         todayDate: formatDayMonthYear(new Date()),
         dateReceivedFormatted: formatDayMonthYear(new Date()),
         chiefName: 'ELMER J. DECENA',
+        salutationTitle: 'Director',
         chiefLastName: 'Decena',
         chiefPosition: 'Regional Director',
         agencyName: 'Land Transportation Office – IV-A',
@@ -4876,8 +5016,7 @@ function buildPortalCategoryPieChartHtml(topConcernsList, totalCount) {
 
 function resolveEndorsedRegionLabel(ticket) {
     const actionStr = String(ticket?.actionTaken || "");
-    const remarksStr = String(ticket?.remarks || "");
-    const combined = `${actionStr} ${remarksStr}`.toLowerCase();
+    const combined = actionStr.toLowerCase();
 
     for (const d of (AppState.directory || [])) {
         const code = String(d.code || "").trim().toLowerCase();
@@ -4900,8 +5039,7 @@ function resolveEndorsedRegionLabel(ticket) {
 
 function resolveEndorsedCoOfficeLabel(ticket) {
     const actionStr = String(ticket?.actionTaken || "");
-    const remarksStr = String(ticket?.remarks || "");
-    const combinedRaw = `${actionStr} ${remarksStr}`.trim();
+    const combinedRaw = actionStr.trim();
     const combined = combinedRaw.toLowerCase();
 
     if (!combined.includes("endorse")) return "";
@@ -5328,19 +5466,59 @@ function generateReport() {
 
     groupCategoryRows.sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
     const groupSectionTotal = groupCategoryRows.reduce((sum, r) => sum + r.count, 0);
-    const groupTableRowsHtml = groupCategoryRows.length > 0
-        ? groupCategoryRows.map((row) => `
-            <tr>
-                <td class="font-semibold text-slate-900">${escapeHtml(row.category)}</td>
-                <td class="text-right font-mono font-bold text-slate-900">${row.count}</td>
-            </tr>
-        `).join('') + `
-            <tr class="report-total-row">
-                <td>GRAND TOTAL</td>
-                <td class="text-right font-mono">${groupSectionTotal}</td>
-            </tr>
-        `
-        : `<tr><td colspan="2" class="text-center text-slate-500 italic">No concern categories configured for the selected group.</td></tr>`;
+    const GROUP_ROWS_PER_PAGE = 22;
+    const groupChunks = [];
+    if (groupCategoryRows.length === 0) {
+        groupChunks.push({
+            rowsHtml: `<tr><td colspan="2" class="text-center text-slate-500 italic">No concern categories configured for the selected group.</td></tr>`
+        });
+    } else {
+        for (let i = 0; i < groupCategoryRows.length; i += GROUP_ROWS_PER_PAGE) {
+            const slice = groupCategoryRows.slice(i, i + GROUP_ROWS_PER_PAGE);
+            const isLast = (i + GROUP_ROWS_PER_PAGE) >= groupCategoryRows.length;
+            const rowsMarkup = slice.map((row) => `
+                <tr>
+                    <td class="font-semibold text-slate-900">${escapeHtml(row.category)}</td>
+                    <td class="text-right font-mono font-bold text-slate-900">${row.count}</td>
+                </tr>
+            `).join('') + (isLast ? `
+                <tr class="report-total-row">
+                    <td>GRAND TOTAL</td>
+                    <td class="text-right font-mono">${groupSectionTotal}</td>
+                </tr>
+            ` : '');
+            groupChunks.push({ rowsHtml: rowsMarkup });
+        }
+    }
+    const groupCardsHtml = groupChunks.map((chunk, chunkIdx) => {
+        const pageSuffix = groupChunks.length > 1 ? ` — Page ${chunkIdx + 1} of ${groupChunks.length}` : '';
+        return `
+            <div class="report-chart-card report-page-break space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Concern Categories by Group (${escapeHtml(filterGroup || 'All Groups')})${escapeHtml(pageSuffix)}</h4>
+                    ${chunkIdx === 0 ? `
+                    <div class="flex items-center gap-1.5 no-print">
+                        <label for="repCardCategoryGroupSelect" class="text-[10px] font-bold uppercase text-slate-500">Group:</label>
+                        <select id="repCardCategoryGroupSelect" onchange="document.getElementById('repFilterCategoryGroup').value=this.value; generateReport();" class="bg-slate-100 border border-slate-300 rounded px-2 py-1 text-[11px] font-bold text-slate-800">
+                            <option value="" ${!filterGroup ? 'selected' : ''}>All Groups</option>
+                            ${CATEGORY_GROUPS.map(g => `<option value="${escapeHtml(g)}" ${filterGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
+                        </select>
+                    </div>` : ''}
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="report-summary-table">
+                        <thead>
+                            <tr>
+                                <th>Concern Category</th>
+                                <th class="w-28 text-right">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>${chunk.rowsHtml}</tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+    }).join('');
 
     // 3. Master List of ALL Concerns & Tally per Saved Portal (O(N) lookup matrix, no ticket numbers)
     const masterConcernCounts = Object.create(null);
@@ -5403,7 +5581,7 @@ function generateReport() {
         </tr>
     `;
 
-    const MASTER_ROWS_PER_LANDSCAPE_PAGE = 20;
+    const MASTER_ROWS_PER_LANDSCAPE_PAGE = 14;
     const masterChunks = [];
     if (preparedConcernRows.length === 0) {
         masterChunks.push({ rowsHtml: `<tr><td colspan="${Math.max(1, masterPortals.length) + 3}" class="text-center text-slate-500 italic">No concern categories available.</td></tr>`, isLast: true });
@@ -5419,9 +5597,8 @@ function generateReport() {
     }
 
     const masterLandscapePagesHtml = masterChunks.map((chunk, chunkIdx) => {
-        const pageLabel = masterChunks.length > 1
-            ? `MASTER LIST OF CONCERNS & TALLY PER PORTAL (LANDSCAPE — PAGE ${chunkIdx + 1} OF ${masterChunks.length})`
-            : `MASTER LIST OF CONCERNS & TALLY PER PORTAL (LANDSCAPE)`;
+        const pageLabel = `SUMMARY OF ISSUES/CONCERNS AND OTHER VARIABLES RECEIVED`;
+        const pageCountLabel = masterChunks.length > 1 ? `Page ${chunkIdx + 1} of ${masterChunks.length}` : `Page 1 of 1`;
         return `
             <div class="report-a4-page report-landscape-page report-page-break space-y-2">
                 <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
@@ -5429,7 +5606,7 @@ function generateReport() {
                         <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(pageLabel)}</h4>
                         <p class="text-[10px] text-slate-600 mt-0.5">Period: <span class="font-mono font-bold">${isoToMMDDYYYY(startISO)} — ${isoToMMDDYYYY(endISO)}</span> • Concern Category &amp; Portal Tally</p>
                     </div>
-                    <span class="text-[10px] font-mono font-bold uppercase text-slate-600">Landscape • ~20 Categories/Page</span>
+                    <span class="text-[10px] font-mono font-bold uppercase text-slate-600">${escapeHtml(pageCountLabel)}</span>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="report-summary-table">
@@ -5545,7 +5722,7 @@ function generateReport() {
             `;
         }).join('') + `
             <tr class="report-total-row">
-                <td>TOTAL ENDORSED TO REGIONAL OFFICES</td>
+                <td>TOTAL</td>
                 <td class="text-center font-mono">${regGrandTotal}</td>
                 <td class="text-center font-mono">${regGrandPend}</td>
                 <td class="text-center font-mono">${regGrandRes}</td>
@@ -5590,7 +5767,7 @@ function generateReport() {
             `;
         }).join('') + `
             <tr class="report-total-row">
-                <td>TOTAL ENDORSED TO CO OFFICES</td>
+                <td>TOTAL</td>
                 <td class="text-center font-mono">${coGrandTotal}</td>
                 <td class="text-center font-mono">${coGrandPend}</td>
                 <td class="text-center font-mono">${coGrandRes}</td>
@@ -5629,7 +5806,7 @@ function generateReport() {
     docEl.innerHTML = `
         ${headerHtml}
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="report-kpi-grid grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div class="border border-slate-300 rounded-lg p-3 bg-slate-50">
                 <p class="text-[10px] font-bold uppercase text-slate-500">Total Records</p>
                 <p class="text-xl font-extrabold text-slate-900 font-mono mt-0.5">${totalReceived}</p>
@@ -5674,33 +5851,11 @@ function generateReport() {
             </div>
         </div>
 
-        <!-- 2. CONCERN CATEGORIES BY GROUP -->
-        <div class="report-chart-card space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Concern Categories by Group (${escapeHtml(filterGroup || 'All Groups')})</h4>
-                <div class="flex items-center gap-1.5 no-print">
-                    <label for="repCardCategoryGroupSelect" class="text-[10px] font-bold uppercase text-slate-500">Group:</label>
-                    <select id="repCardCategoryGroupSelect" onchange="document.getElementById('repFilterCategoryGroup').value=this.value; generateReport();" class="bg-slate-100 border border-slate-300 rounded px-2 py-1 text-[11px] font-bold text-slate-800">
-                        <option value="" ${!filterGroup ? 'selected' : ''}>All Groups</option>
-                        ${CATEGORY_GROUPS.map(g => `<option value="${escapeHtml(g)}" ${filterGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
-                    </select>
-                </div>
-            </div>
-            <div class="overflow-x-auto">
-                <table class="report-summary-table">
-                    <thead>
-                        <tr>
-                            <th>Concern Category</th>
-                            <th class="w-28 text-right">Total</th>
-                        </tr>
-                    </thead>
-                    <tbody>${groupTableRowsHtml}</tbody>
-                </table>
-            </div>
-        </div>
+        <!-- 2. CONCERN CATEGORIES BY GROUP (PAGINATED PER PAGE) -->
+        ${groupCardsHtml}
 
         <!-- 3. PORTAL STATUS SUMMARY -->
-        <div class="report-chart-card space-y-2">
+        <div class="report-chart-card report-page-break space-y-2">
             <h4 class="report-chart-title">${escapeHtml(rc.hdrPortalStatus)}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
@@ -5725,7 +5880,7 @@ function generateReport() {
         </div>
 
         <!-- 4. REGIONAL BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
-        <div class="report-chart-card space-y-2">
+        <div class="report-chart-card report-page-break space-y-2">
             <h4 class="report-chart-title">${escapeHtml(rc.hdrRegionalEndorsed)}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
@@ -5745,7 +5900,7 @@ function generateReport() {
 
         <!-- 4B. CO OFFICES BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
         <div class="report-chart-card space-y-2">
-            <h4 class="report-chart-title">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CO OFFICES")}</h4>
+            <h4 class="report-chart-title">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE")}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
@@ -5766,7 +5921,7 @@ function generateReport() {
         ${masterLandscapePagesHtml}
 
         <!-- 6. SIGNATORIES BLOCK AT THE END -->
-        <div class="pt-6 mt-4 border-t border-slate-200">
+        <div class="report-signatories-block pt-6 mt-4 border-t border-slate-200">
             <div class="grid ${sigColsClass} gap-4">
                 ${signatoriesBlockHtml}
             </div>
@@ -6209,13 +6364,13 @@ async function fetchWithRetry(url, options, maxRetries = 2) {
     let lastError;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-            const resp = await fetch(url, { ...options, mode: 'cors', cache: 'no-store' });
+            const resp = await fetchWithTimeout(url, options, 12000);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             return resp;
         } catch (err) {
             lastError = err;
             if (attempt < maxRetries) {
-                await new Promise(resolve => setTimeout(resolve, 600 * Math.pow(2, attempt)));
+                await new Promise(resolve => setTimeout(resolve, 300 * Math.pow(2, attempt)));
             }
         }
     }
@@ -7400,7 +7555,9 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
                     }
 
                     updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
-                    showToast(isEditing ? "Ticket updated & synced to Google Sheets." : "Ticket saved & synced to Google Sheets.");
+                    const ticketSyncMsg = isEditing ? "Ticket updated & synced to Google Sheets." : "Ticket saved & synced to Google Sheets.";
+                    showToast(ticketSyncMsg);
+                    showCloudSyncSuccessBanner("Cloud Sync Successful", ticketSyncMsg);
                     break;
                 }
                 lastErrMsg = errMsg;
@@ -8109,7 +8266,7 @@ function saveEndorseModalDraft(ticketRefNo = "") {
         complainantName: document.getElementById('endComplainantName')?.value || '',
         complainantEmail: document.getElementById('endComplainantEmail')?.value || '',
         briefDescription: document.getElementById('endBriefDescription')?.value || '',
-        fontFamily: document.getElementById('endFontFamily')?.value || 'font-sans',
+        fontFamily: document.getElementById('endFontFamily')?.value || 'font-arial',
         sigType: document.querySelector('input[name="sigType"]:checked')?.value || 'esign',
         arrangeMode: document.getElementById('endAttachmentArrangeMode')?.value || 'custom',
         layoutMode: document.getElementById('endAttachmentLayoutMode')?.value || 'page_per_item',
@@ -8596,7 +8753,7 @@ function openEndorseModal(idx) {
         document.getElementById('endComplainantName').value = savedDraft.complainantName || t.complainantName || '';
         document.getElementById('endComplainantEmail').value = savedDraft.complainantEmail || '';
         document.getElementById('endBriefDescription').value = savedDraft.briefDescription || '';
-        if (document.getElementById('endFontFamily')) document.getElementById('endFontFamily').value = savedDraft.fontFamily || 'font-sans';
+        if (document.getElementById('endFontFamily')) document.getElementById('endFontFamily').value = savedDraft.fontFamily || 'font-arial';
         const sigRadio = document.querySelector(`input[name="sigType"][value="${savedDraft.sigType || 'esign'}"]`);
         if (sigRadio) sigRadio.checked = true;
         if (document.getElementById('endAttachmentArrangeMode')) document.getElementById('endAttachmentArrangeMode').value = savedDraft.arrangeMode || 'custom';
@@ -8618,7 +8775,7 @@ function openEndorseModal(idx) {
         document.getElementById('endComplainantName').value = t.complainantName || '';
         document.getElementById('endComplainantEmail').value = '';
         document.getElementById('endBriefDescription').value = '';
-        if (document.getElementById('endFontFamily')) document.getElementById('endFontFamily').value = 'font-sans';
+        if (document.getElementById('endFontFamily')) document.getElementById('endFontFamily').value = 'font-arial';
         const defaultSigRadio = document.querySelector('input[name="sigType"][value="esign"]');
         if (defaultSigRadio) defaultSigRadio.checked = true;
         if (document.getElementById('endAttachmentArrangeMode')) document.getElementById('endAttachmentArrangeMode').value = 'custom';
@@ -8700,11 +8857,15 @@ function generateEndorsementLetter(e) {
     const complainantEmail = escapeHtml(document.getElementById('endComplainantEmail').value.trim() || '—');
     const briefDescInput = document.getElementById('endBriefDescription').value.trim();
 
+    const titleMatch = chiefNameRaw.match(/^(ATTY\.|ENGR\.|DIR\.|MR\.|MS\.|MRS\.)\s+/i);
+    const salutationTitle = titleMatch
+        ? escapeHtml(titleMatch[1].charAt(0).toUpperCase() + titleMatch[1].slice(1).toLowerCase())
+        : 'Director';
     const nameParts = chiefNameRaw.replace(/^(ATTY\.|ENGR\.|DIR\.|MR\.|MS\.|MRS\.)\s+/i, '').trim().split(/\s+/);
     const chiefLastRaw = nameParts.length > 0 ? nameParts[nameParts.length - 1] : chiefNameRaw;
     const chiefLastName = escapeHtml(chiefLastRaw.charAt(0).toUpperCase() + chiefLastRaw.slice(1).toLowerCase());
 
-    const fontFamily = document.getElementById('endFontFamily')?.value || 'font-sans';
+    const fontFamily = document.getElementById('endFontFamily')?.value || 'font-arial';
     const sigType = document.querySelector('input[name="sigType"]:checked')?.value || 'esign';
 
     const ticketRefNo = escapeHtml(t.referralNo || 'N/A');
@@ -8715,7 +8876,7 @@ function generateEndorsementLetter(e) {
     const todayDate = escapeHtml(formatDayMonthYear(new Date()));
 
     const dueDateStr = addWorkingDays(t.dateReceived || getTodayMMDDYYYY(), 20);
-    const dueDate = escapeHtml(formatDayMonthYear(dueDateStr));
+    const dueDate = escapeHtml(formatDueDateWithWeekday(dueDateStr));
 
     const ticketSubjectTerm = escapeHtml(resolveTicketSubjectTerm(t));
     const includeShowCause = isTrafficViolationConcern(t);
@@ -8730,14 +8891,14 @@ function generateEndorsementLetter(e) {
 
     const formCfg = getEndorsementFormConfig();
     const signatureBlock = sigType === 'esign'
-        ? `<div class="font-bold text-xs text-slate-800 pl-6 mb-1">[SIGNED]</div>
-           <p class="font-extrabold uppercase text-xs text-slate-900">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
-           <p class="text-slate-800 text-xs">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
-           <p class="text-slate-700 text-xs">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`
+        ? `<div class="text-[12px] text-black pl-8 mb-0.5">[SIGNED]</div>
+           <p class="font-bold uppercase text-[12px] text-black leading-tight">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
+           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
+           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`
         : `<div class="h-12"></div>
-           <p class="font-extrabold uppercase text-xs text-slate-900">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
-           <p class="text-slate-800 text-xs">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
-           <p class="text-slate-700 text-xs">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`;
+           <p class="font-bold uppercase text-[12px] text-black leading-tight">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
+           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
+           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`;
 
     const selectedRegionObj = AppState.directory[parseInt(document.getElementById('endOfficeSelect')?.value || '0', 10)] || {};
 
@@ -8745,6 +8906,7 @@ function generateEndorsementLetter(e) {
         todayDate,
         dateReceivedFormatted,
         chiefName,
+        salutationTitle,
         chiefLastName,
         chiefPosition,
         agencyName,
@@ -8776,7 +8938,7 @@ function generateEndorsementLetter(e) {
             attachmentHtml: ''
         });
 
-    const fontClass = fontFamily === 'font-serif' ? 'font-serif' : 'font-sans';
+    const fontClass = fontFamily === 'font-serif' ? 'font-serif' : (fontFamily === 'font-sans' ? 'font-sans' : 'font-arial');
     const printArea = document.getElementById('endorseLetterPrintArea');
     printArea.className = '';
     printArea.innerHTML = `

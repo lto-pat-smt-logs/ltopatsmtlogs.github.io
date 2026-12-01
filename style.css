@@ -226,27 +226,54 @@ body.light-mode .glass-panel {
     }
     .report-a4-page {
         box-shadow: none !important;
+        border-radius: 0 !important;
         max-width: 100% !important;
         width: 100% !important;
-        padding: 10mm !important;
+        padding: 4mm 6mm !important;
+        gap: 10px !important;
         box-sizing: border-box;
     }
+    .report-chart-card,
+    .report-kpi-grid,
+    .report-signatories-block {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+    .report-summary-table thead {
+        display: table-header-group;
+    }
+    .report-summary-table tr {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
     .report-page-break {
-        page-break-before: always;
-        break-before: page;
+        page-break-before: always !important;
+        break-before: page !important;
+        margin-top: 6mm !important;
     }
     .report-landscape-page {
         page: landscapePage;
-        page-break-before: always;
-        break-before: page;
-        page-break-after: always;
-        break-after: page;
-        max-width: 100% !important;
-        width: 100% !important;
+        page-break-before: always !important;
+        break-before: page !important;
+        page-break-after: always !important;
+        break-after: page !important;
+        width: 78% !important;
+        max-width: 78% !important;
+        margin: 6mm auto 0 auto !important;
         box-shadow: none !important;
         border-radius: 0 !important;
-        padding: 8mm 10mm !important;
+        padding: 5mm 6mm !important;
         box-sizing: border-box;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+    .report-landscape-page .report-summary-table th,
+    .report-landscape-page .report-summary-table td {
+        padding: 4px 6px !important;
+        font-size: 9.5px !important;
+    }
+    .report-landscape-page .report-summary-table th {
+        white-space: nowrap;
     }
     .report-summary-table {
         width: 100% !important;
@@ -260,8 +287,9 @@ body.light-mode .glass-panel {
 }
 
 .report-landscape-page {
-    width: 100%;
-    max-width: 1240px;
+    width: 78%;
+    max-width: 1000px;
+    margin: 0 auto;
     background: #ffffff;
     color: #0f172a;
     border-radius: 12px;
@@ -272,4 +300,38 @@ body.light-mode .glass-panel {
 @page landscapePage {
     size: landscape;
     margin: 10mm;
+}
+
+.font-arial,
+.font-arial * {
+    font-family: Arial, Helvetica, sans-serif !important;
+}
+
+@keyframes syncBannerSlideIn {
+    from {
+        opacity: 0;
+        transform: translate(-50%, -14px);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+}
+
+.sync-banner-animate {
+    animation: syncBannerSlideIn 0.22s ease-out forwards;
+}
+
+body.light-mode #cloudSyncSuccessBanner {
+    background: rgba(255, 255, 255, 0.98);
+    color: #0f172a;
+    border-color: #10b981;
+}
+
+body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerTitle {
+    color: #047857;
+}
+
+body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerMessage {
+    color: #334155;
 }
