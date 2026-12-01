@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby3z2m4DF2KW22E4nRtx5zNC0ziQ7uKsLNFpYYtvlIe23qno8Ilm0QGEBT7YjruM7zH/exec";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2736,6 +2736,7 @@ async function initSystem() {
     renderTemplateEditorUI();
     renderUsersTable();
     renderSettingsTables();
+    applyKpiStatsVisibility();
     updateKPIs();
     renderSnippets();
     render24HourReminderBanner();
@@ -3412,14 +3413,14 @@ function populateDropdowns() {
     const seenDropdownPlat = new Set();
     AppState.settings.platforms.forEach(p => {
         const name = String(typeof p === 'string' ? p : p.name || '').trim();
-        if (name && !seenDropdownPlat.has(name.toUpperCase())) {
+        if (name && isValidPortalColumnName(name) && !seenDropdownPlat.has(name.toUpperCase())) {
             seenDropdownPlat.add(name.toUpperCase());
             allDropdownPlatforms.push(name);
         }
     });
     (AppState.tickets || []).forEach(t => {
         const name = String(t.platform || '').trim();
-        if (name && !seenDropdownPlat.has(name.toUpperCase())) {
+        if (name && isValidPortalColumnName(name) && !seenDropdownPlat.has(name.toUpperCase())) {
             seenDropdownPlat.add(name.toUpperCase());
             allDropdownPlatforms.push(name);
         }
@@ -5373,6 +5374,8 @@ function isTicketTypeLabel(val, ticketList = []) {
 function isValidPortalColumnName(val) {
     const clean = String(val || "").trim().toUpperCase();
     if (!clean) return false;
+    if (/^ADMIN\s*\d+$/i.test(clean)) return false;
+    if (clean === "UNSPECIFIED" || clean === "NONE" || clean === "N/A") return false;
     if (isTicketNumberOrId(clean)) return false;
     if (/^(CPAO|IMKC|CDMPAO|ATS|LTO\s*MAILBOX|LTO\s*MAIL|ARTA|8888|PACE|CCB)[-_ ]?\d+/i.test(clean)) return false;
     if (/^[A-Z0-9]{2,12}-\d{2,8}(?:-\d+)+$/i.test(clean)) return false;
@@ -8048,30 +8051,78 @@ function renderTable() {
     tbody.innerHTML = rowsHtmlParts.join('');
 }
 
+const KPI_STATS_HIDDEN_KEY = "LTO_CPAO_HIDE_KPIS_2026";
+
+function applyKpiStatsVisibility() {
+    const grid = document.getElementById('kpiStatsGrid');
+    const icon = document.getElementById('kpiEyeIcon');
+    const label = document.getElementById('kpiEyeLabel');
+    const btn = document.getElementById('btnToggleKpiStats');
+    if (!grid) return;
+    const isHidden = localStorage.getItem(KPI_STATS_HIDDEN_KEY) === '1';
+    grid.classList.toggle('hidden', isHidden);
+    if (icon) icon.textContent = isHidden ? '🙈' : '👁️';
+    if (label) label.classList.toggle('hidden', !isHidden);
+    if (btn) btn.classList.toggle('ml-auto', isHidden);
+}
+
+function toggleKpiStatsVisibility() {
+    const nextHidden = localStorage.getItem(KPI_STATS_HIDDEN_KEY) !== '1';
+    localStorage.setItem(KPI_STATS_HIDDEN_KEY, nextHidden ? '1' : '0');
+    applyKpiStatsVisibility();
+}
+
 function getScopedTicketsForStats() {
-    const scopeFilter = document.getElementById('superadminViewScope')?.value || 'my';
     const allTickets = Array.isArray(AppState.tickets) ? AppState.tickets : [];
-    if (scopeFilter === 'all') {
-        return allTickets;
+    const q = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
+    const platFilter = document.getElementById('filterPlatform')?.value || '';
+    const statFilter = document.getElementById('filterStatus')?.value || '';
+    const actionFilter = document.getElementById('filterActionTaken')?.value || '';
+    const dateFilter = document.getElementById('filterDate')?.value || '';
+    const scopeFilter = document.getElementById('superadminViewScope')?.value || 'my';
+
+    let myAdminKey = '';
+    if (scopeFilter === 'my') {
+        const rawAdmin = String(currentUser.adminNo || deriveOperatorAdminNo(currentUser) || currentUser.username || '').trim().toLowerCase();
+        const digits = rawAdmin.replace(/\D/g, '');
+        myAdminKey = digits || rawAdmin;
     }
-    const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : '';
-    const todayMdy = todayIso ? isoToMMDDYYYY(todayIso) : '';
-    const rawAdmin = String(currentUser.adminNo || deriveOperatorAdminNo(currentUser) || currentUser.username || '').trim().toLowerCase();
-    const digits = rawAdmin.replace(/\D/g, '');
-    const myAdminKey = digits || rawAdmin;
 
     return allTickets.filter(t => {
-        if (todayIso) {
+        if (q) {
+            const searchMatch =
+                (t.referralNo && String(t.referralNo).toLowerCase().includes(q)) ||
+                (t.platform && String(t.platform).toLowerCase().includes(q)) ||
+                (t.actionTaken && String(t.actionTaken).toLowerCase().includes(q)) ||
+                (t.status && String(t.status).toLowerCase().includes(q)) ||
+                (t.ticketType && String(t.ticketType).toLowerCase().includes(q)) ||
+                (t.dateReceived && String(t.dateReceived).toLowerCase().includes(q)) ||
+                (t.complainantName && String(t.complainantName).toLowerCase().includes(q)) ||
+                (t.ticketDetails && String(t.ticketDetails).toLowerCase().includes(q)) ||
+                (t.responseDetails && String(t.responseDetails).toLowerCase().includes(q)) ||
+                (t.remarks && String(t.remarks).toLowerCase().includes(q)) ||
+                (t.category && String(t.category).toLowerCase().includes(q)) ||
+                (t.adminNo && String(t.adminNo).toLowerCase().includes(q)) ||
+                (t.extraData && Object.values(t.extraData).some(val => String(val).toLowerCase().includes(q)));
+            return !!searchMatch;
+        }
+        if (scopeFilter === 'my') {
+            const tAdminRaw = String(t.adminNo || '').trim().toLowerCase();
+            const tDigits = tAdminRaw.replace(/\D/g, '');
+            const matchesAdmin = myAdminKey
+                ? (tDigits === myAdminKey || tAdminRaw.includes(myAdminKey) || isTicketOwnedByCurrentUser(t))
+                : isTicketOwnedByCurrentUser(t);
+            if (!matchesAdmin) return false;
+        }
+        if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
+        if (statFilter && String(t.status || '').trim().toLowerCase() !== statFilter.trim().toLowerCase()) return false;
+        if (actionFilter && String(t.actionTaken || '').trim().toLowerCase() !== actionFilter.trim().toLowerCase()) return false;
+        if (dateFilter) {
+            const filterMDY = isoToMMDDYYYY(dateFilter);
             const cleanTD = formatCleanDate(t.dateReceived);
-            const isToday = (cleanTD === todayMdy || mmddyyyyToISO(cleanTD) === todayIso);
-            if (!isToday) return false;
+            if (cleanTD !== filterMDY && mmddyyyyToISO(cleanTD) !== dateFilter) return false;
         }
-        const tAdminRaw = String(t.adminNo || '').trim().toLowerCase();
-        const tDigits = tAdminRaw.replace(/\D/g, '');
-        if (myAdminKey) {
-            return tDigits === myAdminKey || tAdminRaw.includes(myAdminKey) || isTicketOwnedByCurrentUser(t);
-        }
-        return isTicketOwnedByCurrentUser(t);
+        return true;
     });
 }
 
