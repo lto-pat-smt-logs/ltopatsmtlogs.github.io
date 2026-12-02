@@ -800,6 +800,7 @@ async function saveEnhancedSettingsForm() {
         banner24h.classList.add("hidden");
     } else {
         render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
     }
 
     lastSettingsSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -2598,6 +2599,7 @@ async function pollRealtimeUpdates() {
                 renderTable();
                 updateKPIs();
                 render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
                 if (document.getElementById('viewReports')?.style.display !== 'none' && document.getElementById('repStartDate')?.value && document.getElementById('repEndDate')?.value) {
                     generateReport();
                 }
@@ -2740,6 +2742,7 @@ async function initSystem() {
     updateKPIs();
     renderSnippets();
     render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
     updateSyncStatusBadge("syncing");
 
     (async () => {
@@ -2768,6 +2771,7 @@ async function initSystem() {
             renderCalcCalendar();
             renderSavedOffDatesSummary();
             render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
             checkIncomingNotificationsPopup();
             renderNotificationBellUI();
             updateUIPrivileges();
@@ -2785,7 +2789,7 @@ async function initSystem() {
 
     const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
-    setInterval(render24HourReminderBanner, TIMER_24H_CHECK_INTERVAL_MS);
+    setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner(); }, TIMER_24H_CHECK_INTERVAL_MS);
     window.addEventListener('focus', () => { pollRealtimeUpdates(); });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) pollRealtimeUpdates();
@@ -2827,6 +2831,7 @@ async function fetchAllCloudData() {
         renderCalcCalendar();
         renderSavedOffDatesSummary();
         render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
         checkIncomingNotificationsPopup();
         renderNotificationBellUI();
         updateUIPrivileges();
@@ -3467,7 +3472,12 @@ function populateDropdowns() {
         let cur = actSel.value;
         actSel.innerHTML = '';
         (AppState.settings.actionsTaken || []).forEach(a => { actSel.innerHTML += `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`; });
-        if(cur) actSel.value = cur;
+        if(cur) {
+            actSel.value = cur;
+        } else {
+            const answeredOpt = Array.from(actSel.options).find(o => o.value.trim().toLowerCase() === 'answered');
+            if (answeredOpt) actSel.value = answeredOpt.value;
+        }
     }
     if(filterAct) {
         let curFilterAct = filterAct.value;
@@ -5376,6 +5386,11 @@ function isValidPortalColumnName(val) {
     if (!clean) return false;
     if (/^ADMIN\s*\d+$/i.test(clean)) return false;
     if (clean === "UNSPECIFIED" || clean === "NONE" || clean === "N/A") return false;
+    const isConfiguredPortal = (AppState.settings?.platforms || []).some(p => {
+        const pName = String(typeof p === "string" ? p : (p && p.name) || "").trim().toUpperCase();
+        return pName === clean;
+    });
+    if (isConfiguredPortal) return true;
     if (isTicketNumberOrId(clean)) return false;
     if (/^(CPAO|IMKC|CDMPAO|ATS|LTO\s*MAILBOX|LTO\s*MAIL|ARTA|8888|PACE|CCB)[-_ ]?\d+/i.test(clean)) return false;
     if (/^[A-Z0-9]{2,12}-\d{2,8}(?:-\d+)+$/i.test(clean)) return false;
@@ -5459,7 +5474,7 @@ function generateReport() {
         const catGroup = getGroupFast(normCat);
         const rawPlat = String(t.platform || '').trim();
         const candidateUpperPlat = rawPlat ? rawPlat.toUpperCase() : "UNSPECIFIED";
-        const upperPlat = (candidateUpperPlat === "UNSPECIFIED" || (isValidPortalColumnName(candidateUpperPlat) && !isStrictTicketOrIdValue(candidateUpperPlat)))
+        const upperPlat = (candidateUpperPlat === "UNSPECIFIED" || isValidPortalColumnName(candidateUpperPlat))
             ? candidateUpperPlat
             : "UNSPECIFIED";
         const rawStatus = String(t.status || '').trim().toLowerCase();
@@ -6642,6 +6657,15 @@ function openAddModal() {
         document.getElementById('formResponseDetails').value = '';
         document.getElementById('formRemarks').value = '';
         document.getElementById('formIs24Hours').checked = false;
+        const actionSel = document.getElementById('formActionTaken');
+        if (actionSel) {
+            const answeredOpt = Array.from(actionSel.options).find(o => o.value.trim().toLowerCase() === 'answered');
+            if (answeredOpt) {
+                actionSel.value = answeredOpt.value;
+            } else if (actionSel.options.length > 0) {
+                actionSel.selectedIndex = 0;
+            }
+        }
         const statusSel = document.getElementById('formStatus');
         if (statusSel && Array.from(statusSel.options).some(o => o.value.toLowerCase() === 'closed')) {
             statusSel.value = Array.from(statusSel.options).find(o => o.value.toLowerCase() === 'closed').value;
@@ -7231,8 +7255,9 @@ function renderNotificationBellUI() {
     const pendingList = getPendingTicketEditsList();
     const myNotifs = getMyApprovalNotifications().slice().sort((a, b) => new Date(b.decidedAt || 0) - new Date(a.decidedAt || 0));
     const unreadMyNotifs = myNotifs.filter(n => !n.read);
+    const overdueEndorsed = getOverdueEndorsedTicketsForCurrentUser();
 
-    const unreadCount = isPrivileged ? pendingList.length : unreadMyNotifs.length;
+    const unreadCount = (isPrivileged ? pendingList.length : unreadMyNotifs.length) + overdueEndorsed.length;
 
     if (badge) {
         if (unreadCount > 0) {
@@ -7250,12 +7275,28 @@ function renderNotificationBellUI() {
 
     if (!listEl) return;
 
+    const overdueHtml = overdueEndorsed.map(({ ticket, idx, info }) => `
+        <div class="bg-rose-950/50 border border-rose-500/60 rounded-lg p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+                <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/40 text-[10px] font-extrabold">🚨 OVERDUE ENDORSEMENT</span>
+                <span class="font-mono font-bold text-amber-300">#${escapeHtml(ticket.referralNo || 'N/A')}</span>
+            </div>
+            <p class="text-[11px] text-slate-200">
+                <strong>${escapeHtml(ticket.complainantName || 'Complainant')}</strong> — Due <span class="font-mono font-bold text-rose-300">${escapeHtml(info.deadlineDisplay)}</span> (${info.daysOverdue} day${info.daysOverdue > 1 ? 's' : ''} overdue).
+            </p>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-rose-800/50">
+                <span class="text-[10px] text-slate-400">${escapeHtml(ticket.adminNo || '')} • ${escapeHtml(ticket.actionTaken || '')}</span>
+                <button type="button" onclick="closeNotificationDropdown(); openViewTicketModal(${idx});" class="px-2 py-0.5 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>
+            </div>
+        </div>
+    `).join('');
+
     if (isPrivileged) {
-        if (pendingList.length === 0) {
-            listEl.innerHTML = `<p class="text-center text-slate-400 italic py-6">No pending ticket edit approvals.</p>`;
+        if (pendingList.length === 0 && overdueEndorsed.length === 0) {
+            listEl.innerHTML = `<p class="text-center text-slate-400 italic py-6">No pending notifications.</p>`;
             return;
         }
-        listEl.innerHTML = pendingList.map(req => `
+        listEl.innerHTML = overdueHtml + pendingList.map(req => `
             <div class="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-mono font-bold text-amber-300">#${escapeHtml(req.referralNo || 'N/A')}</span>
@@ -7275,7 +7316,7 @@ function renderNotificationBellUI() {
         const myUsername = String(currentUser.username || '').trim().toLowerCase();
         const myPending = pendingList.filter(req => String(req.requestedByUsername || '').trim().toLowerCase() === myUsername);
 
-        if (myNotifs.length === 0 && myPending.length === 0) {
+        if (myNotifs.length === 0 && myPending.length === 0 && overdueEndorsed.length === 0) {
             listEl.innerHTML = `<p class="text-center text-slate-400 italic py-6">No notifications yet.</p>`;
             return;
         }
@@ -7314,7 +7355,7 @@ function renderNotificationBellUI() {
             </div>
         `).join('');
 
-        listEl.innerHTML = decisionsHtml + pendingHtml;
+        listEl.innerHTML = overdueHtml + decisionsHtml + pendingHtml;
     }
 }
 
@@ -7640,6 +7681,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
         renderTable();
         updateKPIs();
         render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
         document.getElementById('ticketModal').style.display = 'none';
         updateSyncStatusBadge("syncing");
         showToast(isEditing ? "Ticket updated locally — syncing to cloud..." : "Ticket saved locally — syncing to cloud...");
@@ -7741,6 +7783,7 @@ async function deleteTicket(idx) {
         renderTable();
         updateKPIs();
         render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
 
         activeCloudWriteCount++;
         lastCloudWriteAt = Date.now();
@@ -7827,6 +7870,109 @@ function render24HourReminderBanner() {
     } else {
         banner.classList.add('hidden');
     }
+}
+
+const seenOverdueEndorseKeys = new Set();
+
+function parseEndorsementDueDateToISO(val) {
+    const raw = String(val || '').trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(raw)) return mmddyyyyToISO(raw);
+    const parsed = new Date(raw);
+    if (!isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const d = String(parsed.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+    return '';
+}
+
+function getEndorsementDeadlineInfo(ticket) {
+    if (!ticket) return null;
+    const statusLower = String(ticket.status || '').trim().toLowerCase();
+    if (statusLower === 'closed' || statusLower === 'resolved') return null;
+
+    const savedIso = String(ticket.extraData?.endorseDeadlineISO || '').trim();
+    const isEndorsedAction = /endorse/i.test(String(ticket.actionTaken || ''));
+    if (!savedIso && !isEndorsedAction) return null;
+
+    let deadlineISO = savedIso;
+    if (!deadlineISO) {
+        const startRaw = formatCleanDate(ticket.dateReceived || '');
+        if (!startRaw) return null;
+        const dueText = addWorkingDays(startRaw, 20);
+        deadlineISO = parseEndorsementDueDateToISO(dueText);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deadlineISO)) return null;
+
+    const todayISO = getTodayISO();
+    const isOverdue = todayISO > deadlineISO;
+    let daysOverdue = 0;
+    if (isOverdue) {
+        const todayMs = new Date(todayISO + 'T00:00:00').getTime();
+        const dueMs = new Date(deadlineISO + 'T00:00:00').getTime();
+        daysOverdue = Math.max(1, Math.round((todayMs - dueMs) / (1000 * 60 * 60 * 24)));
+    }
+    return {
+        isOverdue,
+        deadlineISO,
+        deadlineDisplay: isoToMMDDYYYY(deadlineISO),
+        daysOverdue
+    };
+}
+
+function getOverdueEndorsedTicketsForCurrentUser() {
+    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const out = [];
+    (AppState.tickets || []).forEach((t, idx) => {
+        if (!isPrivileged && !isTicketOwnedByCurrentUser(t)) return;
+        const info = getEndorsementDeadlineInfo(t);
+        if (info && info.isOverdue) {
+            out.push({ ticket: t, idx, info });
+        }
+    });
+    return out;
+}
+
+function renderEndorsementOverdueBanner() {
+    const banner = document.getElementById('endorsementOverdueBanner');
+    const textEl = document.getElementById('endorsementOverdueBannerText');
+    const overdueList = getOverdueEndorsedTicketsForCurrentUser();
+
+    if (overdueList.length > 0) {
+        overdueList.forEach(({ ticket, info }) => {
+            const key = `${ticket.referralNo || ticket.rowIndex || ''}|${info.deadlineISO}`;
+            if (key && !seenOverdueEndorseKeys.has(key)) {
+                seenOverdueEndorseKeys.add(key);
+                showToast(`🚨 Overdue Endorsement: #${ticket.referralNo || 'N/A'} passed ${info.deadlineDisplay} deadline (${info.daysOverdue}d overdue).`);
+            }
+        });
+        if (banner && textEl) {
+            const sampleRefs = overdueList.slice(0, 3).map(({ ticket, info }) => `#${ticket.referralNo || 'N/A'} (${info.daysOverdue}d)`).join(', ');
+            textEl.textContent = `Endorsement Deadline Overdue: ${overdueList.length} pending endorsed ticket(s) passed the 20-working-day deadline (${sampleRefs}${overdueList.length > 3 ? ', ...' : ''}).`;
+            banner.classList.remove('hidden');
+        }
+    } else if (banner) {
+        banner.classList.add('hidden');
+    }
+}
+
+function filterOverdueEndorsementsInTable() {
+    switchMainTab('logs');
+    const dateInput = document.getElementById('filterDate');
+    if (dateInput) dateInput.value = '';
+    const statusSel = document.getElementById('filterStatus');
+    if (statusSel) {
+        const pendOpt = Array.from(statusSel.options).find(o => o.value.trim().toLowerCase() === 'pending');
+        statusSel.value = pendOpt ? pendOpt.value : '';
+    }
+    const scopeSel = document.getElementById('superadminViewScope');
+    if (scopeSel && (isSuperAdmin() || isAdminTL())) {
+        scopeSel.value = 'all';
+    }
+    renderTable();
 }
 
 
@@ -7995,9 +8141,13 @@ function renderTable() {
         const approvalBadgeHtml = hasPendingApproval
             ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 mt-1 rounded text-[10px] font-bold bg-amber-950/90 text-amber-300 border border-amber-500/60">⏳ FOR APPROVAL</span>`
             : '';
+        const endorseInfo = getEndorsementDeadlineInfo(t);
+        const endorseOverdueBadgeHtml = (endorseInfo && endorseInfo.isOverdue)
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 mt-1 rounded text-[10px] font-bold bg-rose-950 text-rose-200 border border-rose-500/70" title="Past endorsement deadline: ${escapeHtml(endorseInfo.deadlineDisplay)}">🚨 OVERDUE (${endorseInfo.daysOverdue}d)</span>`
+            : '';
         const timerBadgeHtml = (is24hActive
             ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 mt-1 rounded text-[10px] font-bold ${is24hOverdue ? 'bg-rose-950 text-rose-300 border border-rose-600/70' : 'bg-amber-950/90 text-amber-300 border border-amber-600/60'}">${is24hOverdue ? '⏰ 24H DUE' : '⏱️ 24H TIMER'}</span>`
-            : '') + approvalBadgeHtml;
+            : '') + endorseOverdueBadgeHtml + approvalBadgeHtml;
 
         const canEditThisRow = canMutateTicket(t);
         const canDeleteThisRow = canDeleteTicket(t);
@@ -8186,6 +8336,7 @@ async function deleteAllLogsForSelectedDate() {
             renderTable();
             updateKPIs();
             render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
 
             let anyFailed = false;
             for (const item of deletedItems) {
@@ -9073,6 +9224,11 @@ function generateEndorsementLetter(e) {
     const todayDate = escapeHtml(formatDayMonthYear(new Date()));
 
     const dueDateStr = addWorkingDays(t.dateReceived || getTodayMMDDYYYY(), 20);
+    const dueDateISO = parseEndorsementDueDateToISO(dueDateStr);
+    if (dueDateISO) {
+        t.extraData = { ...(t.extraData || {}), endorseDeadlineISO: dueDateISO, endorseDueDateDisplay: dueDateStr };
+        saveStorage();
+    }
     const dueDate = escapeHtml(formatDueDateWithWeekday(dueDateStr));
 
     const ticketSubjectTerm = escapeHtml(resolveTicketSubjectTerm(t));
