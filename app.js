@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261202v26";
+const APP_BUILD_VERSION = "20261202v39";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -63,7 +63,7 @@ const DEFAULT_REPORT_COLUMNS = {
     colRegPending: "PENDING",
 
     hdrCoEndorsed: "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE",
-    colCoOffice: "CO OFFICE"
+    colCoOffice: "Office"
 };
 
 const STANDARD_ENDORSEMENT_TEMPLATE_FIELDS = {
@@ -449,6 +449,9 @@ function getReportColumnsConfig() {
     if (!merged.hdrCoEndorsed || merged.hdrCoEndorsed === "TOTAL CONCERNS ENDORSED TO CO OFFICES") {
         merged.hdrCoEndorsed = "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE";
     }
+    if (!merged.colCoOffice || merged.colCoOffice === "CO OFFICE") {
+        merged.colCoOffice = "Office";
+    }
     return merged;
 }
 
@@ -783,6 +786,7 @@ async function saveEnhancedSettingsForm() {
 
     const selectedColorMode = document.getElementById("cfgPrefColorMode")?.value === "light" ? "light" : "dark";
     AppState.settings.enableResponderClipboard = !!document.getElementById("cfgEnableResponderClipboard")?.checked;
+    AppState.settings.enableFollowupsTab = document.getElementById("cfgEnableFollowupsTab") ? !!document.getElementById("cfgEnableFollowupsTab").checked : (AppState.settings.enableFollowupsTab !== false);
     AppState.settings.reportColumns = readReportColumnsFromInputs();
     AppState.settings.preferences = {
         systemName: (document.getElementById("cfgPrefSystemName")?.value || "PAT/SMT Logs System").trim() || "PAT/SMT Logs System",
@@ -1047,12 +1051,352 @@ function getCssPageSizeRule(paperKey) {
     }
 }
 
+const gsPrintSettings = {
+    top: 0.40,
+    bottom: 0.40,
+    left: 0.40,
+    right: 0.40,
+    orientation: 'portrait',
+    scale: 'fit_width',
+    previewZoom: 0.92,
+    activePageIdx: 0,
+    showAllPages: false,
+    pageConfigs: []
+};
+
+function getGsReportPages() {
+    const printArea = document.getElementById('endorseLetterPrintArea');
+    if (!printArea) return [];
+    const pages = [];
+    const a4 = printArea.querySelector('.report-a4-page');
+    if (a4) {
+        Array.from(a4.children).forEach(el => {
+            if (el.classList.contains('report-first-page') || el.classList.contains('report-chart-card') || el.classList.contains('report-signatories-block')) {
+                pages.push(el);
+            }
+        });
+    }
+    printArea.querySelectorAll('.report-landscape-page').forEach(el => {
+        pages.push(el);
+    });
+    return pages;
+}
+
+function getGsPageLabel(el, idx) {
+    if (!el) return `Page ${idx + 1}`;
+    if (el.classList.contains('report-first-page')) return `Page ${idx + 1}: Executive Summary`;
+    if (el.classList.contains('report-signatories-block')) return `Page ${idx + 1}: Signatories Block`;
+    const h = el.querySelector('.report-chart-title, h4');
+    const title = h ? h.textContent.trim().replace(/\s+/g, ' ') : `Section ${idx + 1}`;
+    return `Page ${idx + 1}: ${title.slice(0, 38)}`;
+}
+
+function ensureGsPageConfigs() {
+    const pages = getGsReportPages();
+    pages.forEach((el, idx) => {
+        const defaultOrient = el.classList.contains('report-landscape-page') ? 'landscape' : 'portrait';
+        if (!gsPrintSettings.pageConfigs[idx]) {
+            gsPrintSettings.pageConfigs[idx] = {
+                top: 0.40,
+                bottom: 0.40,
+                left: 0.40,
+                right: 0.40,
+                orientation: defaultOrient,
+                scale: 'fit_width'
+            };
+        }
+        el.dataset.gsPageIdx = String(idx);
+        el.style.page = `gsPage_${idx}`;
+    });
+    if (gsPrintSettings.activePageIdx >= pages.length) {
+        gsPrintSettings.activePageIdx = Math.max(0, pages.length - 1);
+    }
+    return pages;
+}
+
+function getActivePageConfig() {
+    ensureGsPageConfigs();
+    return gsPrintSettings.pageConfigs[gsPrintSettings.activePageIdx] || gsPrintSettings;
+}
+
+function renderGsPageSelector() {
+    const sel = document.getElementById('gsPageSelector');
+    const pages = ensureGsPageConfigs();
+    if (!sel) return;
+    sel.innerHTML = pages.map((el, i) => `<option value="${i}">${escapeHtml(getGsPageLabel(el, i))}</option>`).join('');
+    sel.value = String(gsPrintSettings.activePageIdx);
+}
+
+function applyGsPagePreviewVisibility() {
+    const pages = ensureGsPageConfigs();
+    const showAll = !!gsPrintSettings.showAllPages;
+    const activeIdx = gsPrintSettings.activePageIdx;
+    const toggleBtn = document.getElementById('gsBtnToggleAllPages');
+    if (toggleBtn) toggleBtn.textContent = showAll ? 'Single Page' : 'All Pages';
+
+    pages.forEach((el, idx) => {
+        if (showAll || idx === activeIdx) {
+            el.style.display = '';
+        } else {
+            el.style.display = 'none';
+        }
+    });
+
+    const paper = getSelectedReportPaperSize();
+    const dims = {
+        letter: { w: 8.5, h: 11 },
+        long: { w: 8.5, h: 13 },
+        legal: { w: 8.5, h: 14 },
+        a4: { w: 8.27, h: 11.69 },
+        a3: { w: 11.69, h: 16.54 }
+    }[paper] || { w: 8.5, h: 11 };
+
+    const cfg = getActivePageConfig();
+    const isLand = cfg.orientation === 'landscape';
+    const wIn = isLand ? dims.h : dims.w;
+    const hIn = isLand ? dims.w : dims.h;
+    const frame = document.getElementById('gsPrintPaperFrame');
+    if (frame && !showAll) {
+        frame.style.width = `${wIn}in`;
+        frame.style.minHeight = `${hIn}in`;
+    } else if (frame) {
+        frame.style.width = '';
+        frame.style.minHeight = '';
+    }
+}
+
+function stepGsPrintPage(delta) {
+    const pages = ensureGsPageConfigs();
+    if (!pages.length) return;
+    gsPrintSettings.activePageIdx = Math.max(0, Math.min(pages.length - 1, gsPrintSettings.activePageIdx + delta));
+    selectGsPrintPage(gsPrintSettings.activePageIdx);
+}
+
+function selectGsPrintPage(idxStr) {
+    const pages = ensureGsPageConfigs();
+    const idx = parseInt(idxStr, 10);
+    if (isNaN(idx) || idx < 0 || idx >= pages.length) return;
+    gsPrintSettings.activePageIdx = idx;
+    const sel = document.getElementById('gsPageSelector');
+    if (sel) sel.value = String(idx);
+    syncPrintMarginInputsAndGuides();
+    applyGsPagePreviewVisibility();
+}
+
+function toggleGsShowAllPages() {
+    gsPrintSettings.showAllPages = !gsPrintSettings.showAllPages;
+    applyGsPagePreviewVisibility();
+    syncPrintMarginInputsAndGuides();
+}
+
+function clampMarginInches(val) {
+    const n = parseFloat(val);
+    if (isNaN(n)) return 0.40;
+    return Math.max(0, Math.min(3, Math.round(n * 1000) / 1000));
+}
+
+function syncPrintMarginInputsAndGuides() {
+    const pxPerIn = 96;
+    const cfg = getActivePageConfig();
+    const t = cfg.top;
+    const b = cfg.bottom;
+    const l = cfg.left;
+    const r = cfg.right;
+
+    const map = {
+        gsMarginBoxTop: t, gsSideMarginTop: t,
+        gsMarginBoxBottom: b, gsSideMarginBottom: b,
+        gsMarginBoxLeft: l, gsSideMarginLeft: l,
+        gsMarginBoxRight: r, gsSideMarginRight: r
+    };
+    Object.entries(map).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el) el.value = val.toFixed(2);
+    });
+
+    const orientRadio = document.querySelector(`input[name="gsOrientation"][value="${cfg.orientation}"]`);
+    if (orientRadio) orientRadio.checked = true;
+    const scaleSel = document.getElementById('gsScaleSelect');
+    if (scaleSel) scaleSel.value = cfg.scale || 'fit_width';
+
+    const lineTop = document.getElementById('gsMarginLineTop');
+    const lineBottom = document.getElementById('gsMarginLineBottom');
+    const lineLeft = document.getElementById('gsMarginLineLeft');
+    const lineRight = document.getElementById('gsMarginLineRight');
+    if (lineTop) lineTop.style.top = Math.round(t * pxPerIn) + 'px';
+    if (lineBottom) lineBottom.style.bottom = Math.round(b * pxPerIn) + 'px';
+    if (lineLeft) lineLeft.style.left = Math.round(l * pxPerIn) + 'px';
+    if (lineRight) lineRight.style.right = Math.round(r * pxPerIn) + 'px';
+
+    const printArea = document.getElementById('endorseLetterPrintArea');
+    const modal = document.getElementById('endorsePreviewModal');
+    const mode = modal?.dataset?.previewSource || '';
+    if (printArea && (mode === 'report' || mode === 'master-landscape')) {
+        printArea.style.padding = `${t}in ${r}in ${b}in ${l}in`;
+    }
+}
+
+function onMarginBoxInputChange(side, rawVal) {
+    const cfg = getActivePageConfig();
+    cfg[side] = clampMarginInches(rawVal);
+    const presetSel = document.getElementById('gsMarginsPreset');
+    if (presetSel) presetSel.value = 'custom';
+    syncPrintMarginInputsAndGuides();
+    applyPrintPaperSize(getSelectedReportPaperSize());
+}
+
+function onMarginsPresetChange(preset) {
+    const cfg = getActivePageConfig();
+    if (preset === 'normal') {
+        cfg.top = cfg.bottom = cfg.left = cfg.right = 0.75;
+    } else if (preset === 'narrow') {
+        cfg.top = cfg.bottom = cfg.left = cfg.right = 0.25;
+    } else if (preset === 'wide') {
+        cfg.top = cfg.bottom = cfg.left = cfg.right = 1.00;
+    }
+    syncPrintMarginInputsAndGuides();
+    applyPrintPaperSize(getSelectedReportPaperSize());
+}
+
+function applyCurrentPageMarginsToAll() {
+    const cfg = getActivePageConfig();
+    ensureGsPageConfigs();
+    gsPrintSettings.pageConfigs.forEach(pCfg => {
+        pCfg.top = cfg.top;
+        pCfg.bottom = cfg.bottom;
+        pCfg.left = cfg.left;
+        pCfg.right = cfg.right;
+        pCfg.scale = cfg.scale;
+    });
+    applyPrintPaperSize(getSelectedReportPaperSize());
+    showToast("Applied this page's margins & scale to all report pages.");
+}
+
+function resetPrintMarginsToDefault() {
+    const cfg = getActivePageConfig();
+    cfg.top = cfg.bottom = cfg.left = cfg.right = 0.40;
+    const presetSel = document.getElementById('gsMarginsPreset');
+    if (presetSel) presetSel.value = 'custom';
+    syncPrintMarginInputsAndGuides();
+    applyPrintPaperSize(getSelectedReportPaperSize());
+}
+
+function onSidebarPaperChange(paperVal) {
+    applyPrintPaperSize(paperVal);
+}
+
+function onPrintSettingsControlChange() {
+    const prevSel = document.getElementById('previewPaperSize');
+    const sideSel = document.getElementById('gsSidebarPaperSize');
+    const paperVal = (prevSel && prevSel.value) || (sideSel && sideSel.value) || 'letter';
+    const cfg = getActivePageConfig();
+    const orientRadio = document.querySelector('input[name="gsOrientation"]:checked');
+    if (orientRadio) cfg.orientation = orientRadio.value;
+    const scaleSel = document.getElementById('gsScaleSelect');
+    if (scaleSel) cfg.scale = scaleSel.value;
+    applyGsPagePreviewVisibility();
+    applyPrintPaperSize(paperVal);
+}
+
+function adjustPrintPreviewZoom(delta) {
+    gsPrintSettings.previewZoom = Math.max(0.5, Math.min(1.5, Math.round((gsPrintSettings.previewZoom + delta) * 100) / 100));
+    const zoomBox = document.getElementById('gsPrintZoomContainer');
+    if (zoomBox) zoomBox.style.transform = `scale(${gsPrintSettings.previewZoom})`;
+}
+
+function initDraggablePrintMarginLines() {
+    if (window.__gsMarginDragBound) return;
+    window.__gsMarginDragBound = true;
+    const pxPerIn = 96;
+
+    ['gsMarginLineTop', 'gsMarginLineBottom', 'gsMarginLineLeft', 'gsMarginLineRight'].forEach(id => {
+        const lineEl = document.getElementById(id);
+        if (!lineEl) return;
+        lineEl.addEventListener('pointerdown', (ev) => {
+            if (ev.target && ev.target.tagName === 'INPUT') return;
+            ev.preventDefault();
+            const side = lineEl.dataset.side;
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const cfg = getActivePageConfig();
+            const initVal = cfg[side];
+            const zoom = gsPrintSettings.previewZoom || 1;
+            const presetSel = document.getElementById('gsMarginsPreset');
+            if (presetSel) presetSel.value = 'custom';
+
+            const onMove = (mEv) => {
+                let deltaPx = 0;
+                if (side === 'top') deltaPx = (mEv.clientY - startY) / zoom;
+                else if (side === 'bottom') deltaPx = (startY - mEv.clientY) / zoom;
+                else if (side === 'left') deltaPx = (mEv.clientX - startX) / zoom;
+                else if (side === 'right') deltaPx = (startX - mEv.clientX) / zoom;
+                cfg[side] = clampMarginInches(initVal + (deltaPx / pxPerIn));
+                syncPrintMarginInputsAndGuides();
+            };
+            const onUp = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                applyPrintPaperSize(getSelectedReportPaperSize());
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        });
+    });
+}
+
+function configurePrintStudioMode(mode) {
+    const isReport = (mode === 'report' || mode === 'master-landscape');
+    const sidebar = document.getElementById('gsPrintSettingsSidebar');
+    const overlay = document.getElementById('gsMarginGuidesOverlay');
+    const zoomCtrls = document.getElementById('gsPrintZoomControls');
+    const pageNav = document.getElementById('gsPageNavControls');
+    const btnSinglePrint = document.getElementById('btnPrintCurrentPageOnly');
+    const titleEl = document.getElementById('previewStudioTitle');
+    const editBtn = document.getElementById('btnToggleEditEndorseLetter');
+    const zoomBox = document.getElementById('gsPrintZoomContainer');
+    const printArea = document.getElementById('endorseLetterPrintArea');
+
+    if (sidebar) sidebar.classList.toggle('hidden', !isReport);
+    if (overlay) overlay.classList.toggle('hidden', !isReport);
+    if (zoomCtrls) {
+        zoomCtrls.classList.toggle('hidden', !isReport);
+        zoomCtrls.classList.toggle('flex', isReport);
+    }
+    if (pageNav) {
+        pageNav.classList.toggle('hidden', !isReport);
+        pageNav.classList.toggle('flex', isReport);
+    }
+    if (btnSinglePrint) btnSinglePrint.classList.toggle('hidden', !isReport);
+    if (titleEl) titleEl.textContent = isReport ? 'Print settings' : 'Endorsement Letter Preview';
+    if (editBtn) editBtn.style.display = isReport ? 'none' : 'inline-flex';
+
+    if (isReport) {
+        gsPrintSettings.pageConfigs = [];
+        gsPrintSettings.activePageIdx = 0;
+        gsPrintSettings.showAllPages = false;
+        ensureGsPageConfigs();
+        renderGsPageSelector();
+        initDraggablePrintMarginLines();
+        applyGsPagePreviewVisibility();
+        syncPrintMarginInputsAndGuides();
+        applyPrintPaperSize(getSelectedReportPaperSize());
+        if (zoomBox) zoomBox.style.transform = `scale(${gsPrintSettings.previewZoom})`;
+    } else {
+        const frame = document.getElementById('gsPrintPaperFrame');
+        if (frame) { frame.style.width = ''; frame.style.minHeight = ''; }
+        if (printArea) printArea.style.padding = '';
+        if (zoomBox) zoomBox.style.transform = '';
+    }
+}
+
 function applyPrintPaperSize(paperKey) {
     const normalized = String(paperKey || getSelectedReportPaperSize()).toLowerCase().trim();
     const repSel = document.getElementById("repPaperSize");
     const prevSel = document.getElementById("previewPaperSize");
+    const sideSel = document.getElementById("gsSidebarPaperSize");
     if (repSel && repSel.value !== normalized) repSel.value = normalized;
     if (prevSel && prevSel.value !== normalized) prevSel.value = normalized;
+    if (sideSel && sideSel.value !== normalized) sideSel.value = normalized;
 
     let styleTag = document.getElementById("dynamicPrintPageSizeStyle");
     if (!styleTag) {
@@ -1061,19 +1405,280 @@ function applyPrintPaperSize(paperKey) {
         document.head.appendChild(styleTag);
     }
 
-    const cssSize = getCssPageSizeRule(normalized);
+    const baseCss = getCssPageSizeRule(normalized).replace(/\s+(portrait|landscape)$/i, '');
+    const activeCfg = (gsPrintSettings.pageConfigs && gsPrintSettings.pageConfigs[gsPrintSettings.activePageIdx]) || gsPrintSettings;
+    const perPageRules = (gsPrintSettings.pageConfigs || []).map((cfg, idx) => `
+            @page gsPage_${idx} {
+                size: ${baseCss} ${cfg.orientation || 'portrait'};
+                margin: ${cfg.top.toFixed(2)}in ${cfg.right.toFixed(2)}in ${cfg.bottom.toFixed(2)}in ${cfg.left.toFixed(2)}in;
+            }`).join('');
     styleTag.textContent = `
         @media print {
             @page {
-                size: ${cssSize};
-                margin: 10mm;
+                size: ${baseCss} ${activeCfg.orientation || 'portrait'};
+                margin: ${activeCfg.top.toFixed(2)}in ${activeCfg.right.toFixed(2)}in ${activeCfg.bottom.toFixed(2)}in ${activeCfg.left.toFixed(2)}in;
             }
             @page landscapePage {
-                size: landscape;
-                margin: 10mm;
-            }
+                size: ${baseCss} landscape;
+                margin: ${activeCfg.top.toFixed(2)}in ${activeCfg.right.toFixed(2)}in ${activeCfg.bottom.toFixed(2)}in ${activeCfg.left.toFixed(2)}in;
+            }${perPageRules}
         }
     `;
+    const docEl = document.getElementById("printableReportDocument");
+    if (docEl && docEl.innerHTML.trim() && document.getElementById("viewReports")?.style.display !== "none") {
+        generateReport();
+    }
+}
+
+function getSmartReportRowLimits(paperKey) {
+    switch (String(paperKey || "letter").toLowerCase()) {
+        case "a3":
+            return { groupRows: 36, masterRows: 20 };
+        case "legal":
+            return { groupRows: 26, masterRows: 15 };
+        case "long":
+            return { groupRows: 24, masterRows: 14 };
+        case "a4":
+            return { groupRows: 22, masterRows: 13 };
+        case "letter":
+        default:
+            return { groupRows: 20, masterRows: 12 };
+    }
+}
+
+function smartPackReportPagesForPrint(rootEl = null) {
+    const printArea = rootEl || document.getElementById("endorseLetterPrintArea");
+    if (!printArea) return;
+    const a4 = printArea.querySelector(".report-a4-page");
+    if (!a4) return;
+
+    const paper = getSelectedReportPaperSize();
+    const pxPerIn = 96;
+    const dims = {
+        letter: { w: 8.5, h: 11 },
+        long: { w: 8.5, h: 13 },
+        legal: { w: 8.5, h: 14 },
+        a4: { w: 8.27, h: 11.69 },
+        a3: { w: 11.69, h: 16.54 }
+    }[paper] || { w: 8.5, h: 11 };
+
+    const activeCfg = (gsPrintSettings.pageConfigs && gsPrintSettings.pageConfigs[0]) || gsPrintSettings;
+    const maxPortraitH = Math.max(480, (dims.h - activeCfg.top - activeCfg.bottom - 0.25) * pxPerIn);
+    const blocks = Array.from(a4.children).filter(el =>
+        el.classList.contains("report-first-page") ||
+        el.classList.contains("report-chart-card") ||
+        el.classList.contains("report-signatories-block")
+    );
+    if (!blocks.length) return;
+
+    let currentUsedH = 0;
+    blocks.forEach((el, i) => {
+        if (el.style.display === "none") return;
+        el.style.zoom = "";
+        let h = el.offsetHeight || el.scrollHeight || 0;
+
+        if (i === 0 && el.classList.contains("report-first-page")) {
+            el.classList.remove("report-page-break");
+            if (h > maxPortraitH) {
+                const s = Math.max(0.74, maxPortraitH / h);
+                el.style.zoom = s.toFixed(3);
+                h = h * s;
+            }
+            currentUsedH = h;
+            return;
+        }
+
+        // First block after Page 1 starts on Page 2 cleanly
+        if (i === 1) {
+            el.classList.add("report-page-break");
+            if (h > maxPortraitH) {
+                const s = Math.max(0.75, maxPortraitH / h);
+                el.style.zoom = s.toFixed(3);
+                h = h * s;
+            }
+            currentUsedH = h;
+            return;
+        }
+
+        const gapPx = 12;
+        if (currentUsedH + gapPx + h <= maxPortraitH) {
+            // Fits on the current page without cutting off!
+            el.classList.remove("report-page-break");
+            currentUsedH += gapPx + h;
+        } else {
+            // Would cut off -> move cleanly to next page
+            el.classList.add("report-page-break");
+            if (h > maxPortraitH) {
+                const s = Math.max(0.75, maxPortraitH / h);
+                el.style.zoom = s.toFixed(3);
+                h = h * s;
+            }
+            currentUsedH = h;
+        }
+    });
+}
+
+function autoFitReportPagesForPrint() {
+    const printArea = document.getElementById("endorseLetterPrintArea");
+    if (!printArea) return [];
+    smartPackReportPagesForPrint(printArea);
+    const paper = getSelectedReportPaperSize();
+    const pxPerIn = 96;
+    const dims = {
+        letter: { w: 8.5, h: 11 },
+        long: { w: 8.5, h: 13 },
+        legal: { w: 8.5, h: 14 },
+        a4: { w: 8.27, h: 11.69 },
+        a3: { w: 11.69, h: 16.54 }
+    }[paper] || { w: 8.5, h: 11 };
+
+    const pages = ensureGsPageConfigs();
+    const adjusted = [];
+
+    pages.forEach((el, idx) => {
+        if (el.style.display === 'none') return;
+        const cfg = gsPrintSettings.pageConfigs[idx] || gsPrintSettings;
+        const scaleMode = cfg.scale || 'fit_width';
+        if (!el.classList.contains('report-landscape-page') && el.style.zoom) {
+            adjusted.push(el);
+            return;
+        }
+        el.style.zoom = "";
+        if (scaleMode === 'normal') return;
+
+        const isLand = cfg.orientation === 'landscape';
+        const pageWIn = isLand ? dims.h : dims.w;
+        const pageHIn = isLand ? dims.w : dims.h;
+        const maxH = Math.max(320, (pageHIn - cfg.top - cfg.bottom - 0.20) * pxPerIn);
+        const maxW = Math.max(320, (pageWIn - cfg.left - cfg.right - 0.15) * pxPerIn);
+
+        const tbl = el.querySelector("table");
+        const h = el.scrollHeight;
+        const w = tbl ? Math.max(el.scrollWidth, tbl.scrollWidth) : el.scrollWidth;
+        const sH = (scaleMode === 'fit_height' || scaleMode === 'fit_page' || h > maxH) ? (maxH / h) : 1;
+        const sW = (scaleMode === 'fit_width' || scaleMode === 'fit_page' || w > maxW) ? (maxW / w) : 1;
+        const finalS = Math.min(1, sH, sW);
+        if (finalS < 0.99) {
+            el.style.zoom = Math.max(0.60, finalS).toFixed(3);
+            adjusted.push(el);
+        }
+    });
+
+    return adjusted;
+}
+
+async function copyReportSectionAsImage(btnEl, fileLabel = "LTO_Report_Page") {
+    const targetEl = btnEl ? btnEl.closest('.report-first-page, .report-landscape-page, .report-chart-card, .report-signatories-block') : null;
+    if (!targetEl) return;
+    if (typeof html2canvas !== 'function') {
+        showSystemAlert("Export Unavailable", "Image capture library is still loading. Please check internet connection and try again.", "⚠️");
+        return;
+    }
+
+    const origText = btnEl.innerHTML;
+    btnEl.disabled = true;
+    btnEl.innerHTML = '⏳ Copying...';
+
+    const hiddenControls = [];
+    const prevBg = targetEl.style.backgroundColor;
+    const prevPad = targetEl.style.padding;
+    try {
+        targetEl.querySelectorAll('.no-print').forEach(el => {
+            hiddenControls.push({ el, disp: el.style.display });
+            el.style.display = 'none';
+        });
+        const overflowRestores = [];
+        targetEl.querySelectorAll('.overflow-x-auto').forEach(el => {
+            overflowRestores.push({ el, ov: el.style.overflow, ovx: el.style.overflowX });
+            el.style.overflow = 'visible';
+            el.style.overflowX = 'visible';
+        });
+        const prevW = targetEl.style.width;
+        const prevMaxW = targetEl.style.maxWidth;
+        if (targetEl.classList.contains('report-landscape-page')) {
+            const innerTbl = targetEl.querySelector('table');
+            const neededW = innerTbl ? Math.max(targetEl.offsetWidth, innerTbl.scrollWidth + 44) : targetEl.scrollWidth;
+            targetEl.style.maxWidth = 'none';
+            targetEl.style.width = neededW + 'px';
+        }
+        if (!targetEl.style.backgroundColor) targetEl.style.backgroundColor = '#ffffff';
+        if (targetEl.classList.contains('report-first-page') || targetEl.classList.contains('report-signatories-block')) {
+            if (!targetEl.style.padding) targetEl.style.padding = '14px';
+        }
+
+        let canvas;
+        try {
+            canvas = await html2canvas(targetEl, {
+                scale: 3,
+                backgroundColor: '#ffffff',
+                useCORS: true,
+                logging: false,
+                windowWidth: Math.max(document.documentElement.clientWidth, targetEl.scrollWidth + 80)
+            });
+        } finally {
+            overflowRestores.forEach(({ el, ov, ovx }) => { el.style.overflow = ov; el.style.overflowX = ovx; });
+            targetEl.style.width = prevW;
+            targetEl.style.maxWidth = prevMaxW;
+        }
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error("Failed to create PNG image.");
+
+        let copiedToClipboard = false;
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+            try {
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                copiedToClipboard = true;
+            } catch (clipErr) {
+                copiedToClipboard = false;
+            }
+        }
+
+        if (copiedToClipboard) {
+            showToast("📷 Sharp PNG image copied! Paste directly in Word (Ctrl+V).");
+        } else {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${fileLabel.replace(/[^A-Za-z0-9_-]+/g, '_')}_${getTodayISO()}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast("📥 Downloaded sharp 3x PNG image (ready to insert in Word).");
+        }
+    } catch (err) {
+        console.warn("Copy image failed:", err);
+        showToast("⚠️ Could not capture section image.");
+    } finally {
+        hiddenControls.forEach(({ el, disp }) => { el.style.display = disp; });
+        targetEl.style.backgroundColor = prevBg;
+        targetEl.style.padding = prevPad;
+        btnEl.disabled = false;
+        btnEl.innerHTML = origText;
+    }
+}
+
+if (typeof window !== 'undefined' && !window.__ltoBeforePrintBound) {
+    window.__ltoBeforePrintBound = true;
+    let __beforePrintFitted = [];
+    window.addEventListener('beforeprint', () => {
+        const modal = document.getElementById('endorsePreviewModal');
+        const repView = document.getElementById('viewReports');
+        if ((!modal || modal.style.display !== 'flex') && repView && repView.style.display !== 'none') {
+            printReportDocument();
+            document.body.classList.add('printing-report');
+        }
+        const activeModal = document.getElementById('endorsePreviewModal');
+        const mode = activeModal?.dataset?.previewSource || '';
+        if (activeModal && activeModal.style.display === 'flex' && (mode === 'report' || mode === 'master-landscape')) {
+            __beforePrintFitted = autoFitReportPagesForPrint();
+        }
+    });
+    window.addEventListener('afterprint', () => {
+        __beforePrintFitted.forEach(el => { el.style.zoom = ''; });
+        __beforePrintFitted = [];
+    });
 }
 
 function printReportDocument() {
@@ -1101,6 +1706,7 @@ function printReportDocument() {
     setEndorsementEditState(false);
     if (previewModal) {
         previewModal.dataset.previewSource = "report";
+        configurePrintStudioMode("report");
         previewModal.style.display = "flex";
     }
 }
@@ -1132,6 +1738,7 @@ function printMasterListLandscape() {
     setEndorsementEditState(false);
     if (previewModal) {
         previewModal.dataset.previewSource = "master-landscape";
+        configurePrintStudioMode("master-landscape");
         previewModal.style.display = "flex";
     }
 }
@@ -2216,6 +2823,7 @@ function canUserManageUsers() { return isSuperAdmin() || (currentUser && current
 function canUserAccessSettings() { return isSuperAdmin() || (currentUser && currentUser.canAccessSettings === true); }
 function canUserEditWorkdayOffDates() { return isSuperAdmin() || isAdminTL(); }
 function isResponderClipboardEnabled() { return AppState.settings?.enableResponderClipboard !== false; }
+function isFollowupsTabEnabled() { return (AppState.settings?.enableFollowupsTab !== false) && (!currentUser || currentUser.canFollowups !== false); }
 
 function updateUIPrivileges() {
     const btnReports = document.getElementById('tabBtnReports');
@@ -2224,6 +2832,7 @@ function updateUIPrivileges() {
     const btnUsers = document.getElementById('tabBtnUsers');
     const btnSettings = document.getElementById('tabBtnSettings');
     const btnClipboard = document.getElementById('tabBtnClipboard');
+    const btnFollowups = document.getElementById('tabBtnFollowups');
     const btnAccomplishment = document.getElementById('tabBtnAccomplishment');
     const btnBackendSheet = document.getElementById('btnOpenBackendSheet');
     if (btnBackendSheet) { btnBackendSheet.href = "https://docs.google.com/spreadsheets/d/1iZRRQhjPTGnXxBp9DsvEzB5BCkCLtBEMV3O2cuwy2ZU/edit?gid=481048906#gid=481048906"; btnBackendSheet.style.display = isSuperAdmin() ? 'inline-flex' : 'none'; }
@@ -2234,6 +2843,7 @@ function updateUIPrivileges() {
     const hasUserAccess = canUserManageUsers();
     const hasSettingsAccess = canUserAccessSettings();
     const clipboardEnabled = isResponderClipboardEnabled();
+    const followupsEnabled = isFollowupsTabEnabled();
 
     const canEditOffDates = canUserEditWorkdayOffDates();
     if (!canEditOffDates) {
@@ -2261,6 +2871,24 @@ function updateUIPrivileges() {
             }
         }
     }
+    if (btnFollowups) {
+        btnFollowups.style.display = followupsEnabled ? 'flex' : 'none';
+        if (!followupsEnabled) {
+            const fuView = document.getElementById('viewFollowups');
+            if (fuView && fuView.style.display !== 'none') {
+                switchMainTab('logs');
+            }
+        }
+    }
+    const fuToggleEl = document.getElementById('cfgEnableFollowupsTab');
+    const fuStatusEl = document.getElementById('cfgFollowupsTabStatusLabel');
+    if (fuToggleEl) fuToggleEl.checked = followupsEnabled;
+    if (fuStatusEl) {
+        fuStatusEl.textContent = followupsEnabled ? 'ENABLED' : 'DISABLED (OFF)';
+        fuStatusEl.className = followupsEnabled
+            ? 'ml-1 text-[10px] font-extrabold text-emerald-400 uppercase'
+            : 'ml-1 text-[10px] font-extrabold text-rose-400 uppercase';
+    }
 
     const clipToggleEl = document.getElementById('cfgEnableResponderClipboard');
     const clipStatusEl = document.getElementById('cfgResponderClipboardStatusLabel');
@@ -2286,6 +2914,15 @@ function toggleGlobalResponderClipboard(enabled) {
     markSettingsDirty(true);
     saveAllSettingsToCloud(true);
     showToast(enabled ? "Responder Clipboard enabled for all users." : "Responder Clipboard turned OFF for all users.");
+}
+
+function toggleGlobalFollowupsTab(enabled) {
+    AppState.settings.enableFollowupsTab = !!enabled;
+    persistLocalSettingsCache();
+    updateUIPrivileges();
+    markSettingsDirty(true);
+    saveAllSettingsToCloud(true);
+    showToast(enabled ? "For Follow-ups tab enabled for all users." : "For Follow-ups tab turned OFF for all users.");
 }
 
 function loadPendingSyncQueue() {
@@ -2993,7 +3630,8 @@ function checkScheduledPortalAssignment() {
                 canReports: found.canReports !== undefined ? !!found.canReports : (found.role && found.role.toLowerCase() !== 'admin'),
                 canDeleteLogs: found.canDeleteLogs !== undefined ? !!found.canDeleteLogs : (found.role && found.role.toLowerCase() !== 'admin'),
                 canManageUsers: found.canManageUsers !== undefined ? !!found.canManageUsers : ((found.role || "").toLowerCase() === 'super admin'),
-                canAccessSettings: found.canAccessSettings !== undefined ? !!found.canAccessSettings : ((found.role || "").toLowerCase() === 'super admin')
+                canAccessSettings: found.canAccessSettings !== undefined ? !!found.canAccessSettings : ((found.role || "").toLowerCase() === 'super admin'),
+                canFollowups: found.canFollowups !== undefined ? !!found.canFollowups : true
             };
         }
     }
@@ -3039,46 +3677,71 @@ function closeMyAccountModal() { document.getElementById('myAccountModal').style
 
 async function saveMyAccountForm(e) {
     e.preventDefault();
-    currentUser.name = document.getElementById('myAccountName').value.trim();
-    const useCustom = document.getElementById('myAccountEnableColor').checked;
-    currentUser.logColor = useCustom ? document.getElementById('myAccountLogColor').value : 'Default';
-    localStorage.setItem('LTO_COLOR_' + currentUser.username, currentUser.logColor);
+    const saveBtn = e.target ? e.target.querySelector('button[type="submit"]') : null;
+    const origBtnText = saveBtn ? saveBtn.textContent : '';
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving...'; }
 
-    const userIdx = AppState.users.findIndex(u => String(u.username || '').trim() === String(currentUser.username || '').trim());
-    const storedUserRecord = userIdx !== -1 ? AppState.users[userIdx] : null;
+    try {
+        // Refresh latest users from cloud before password verification so we never overwrite newer changes
+        await fetchUsersFromCloud({ skipRender: true });
 
-    if (document.getElementById('myAccountTogglePass').checked) {
-        const oldPass = document.getElementById('myAccountOldPass').value;
-        const newPass = document.getElementById('myAccountNewPass').value;
-        const confirmPass = document.getElementById('myAccountConfirmPass').value;
-        const actualExistingPass = String(
-            (storedUserRecord && (storedUserRecord.pass ?? storedUserRecord.password)) ??
-            currentUser.pass ??
-            currentUser.password ??
-            ''
-        );
-        if (oldPass !== actualExistingPass) { showSystemAlert("Password Error", "Your existing password is incorrect.", "❌"); return; }
-        if (!newPass || newPass !== confirmPass) { showSystemAlert("Password Error", "New Password and Confirm Password do not match.", "❌"); return; }
-        currentUser.pass = newPass;
-        if ('password' in currentUser) currentUser.password = newPass;
-    }
-    currentUser.adminNo = deriveOperatorAdminNo(currentUser);
+        currentUser.name = document.getElementById('myAccountName').value.trim();
+        const useCustom = document.getElementById('myAccountEnableColor').checked;
+        currentUser.logColor = useCustom ? document.getElementById('myAccountLogColor').value : 'Default';
+        localStorage.setItem('LTO_COLOR_' + currentUser.username, currentUser.logColor);
 
-    if (userIdx !== -1) {
-        AppState.users[userIdx] = { ...AppState.users[userIdx], ...currentUser };
-        if (document.getElementById('myAccountTogglePass').checked && 'password' in AppState.users[userIdx]) {
-            AppState.users[userIdx].password = currentUser.pass;
+        const myUnameClean = String(currentUser.username || '').trim();
+        let userIdx = AppState.users.findIndex(u => String(u.username || '').trim() === myUnameClean);
+        if (userIdx === -1) {
+            userIdx = AppState.users.findIndex(u => String(u.username || '').trim().toLowerCase() === myUnameClean.toLowerCase());
         }
-    } else {
-        AppState.users.push(currentUser);
-    }
+        const storedUserRecord = userIdx !== -1 ? AppState.users[userIdx] : null;
 
-    sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(currentUser));
-    await saveUsersStorage();
-    document.getElementById('activeOperatorName').textContent = currentUser.name || currentUser.username;
-    renderTable();
-    closeMyAccountModal();
-    showToast("Account settings updated successfully.");
+        const isChangingPass = !!document.getElementById('myAccountTogglePass')?.checked;
+        if (isChangingPass) {
+            const oldPass = document.getElementById('myAccountOldPass').value;
+            const newPass = document.getElementById('myAccountNewPass').value;
+            const confirmPass = document.getElementById('myAccountConfirmPass').value;
+            const actualExistingPass = String(
+                (storedUserRecord && (storedUserRecord.pass ?? storedUserRecord.password)) ??
+                currentUser.pass ??
+                currentUser.password ??
+                ''
+            );
+            if (oldPass !== actualExistingPass) { showSystemAlert("Password Error", "Your existing password is incorrect.", "❌"); return; }
+            if (!newPass || newPass !== confirmPass) { showSystemAlert("Password Error", "New Password and Confirm Password do not match.", "❌"); return; }
+            currentUser.pass = newPass;
+            currentUser.password = newPass;
+        }
+        currentUser.adminNo = deriveOperatorAdminNo(currentUser);
+
+        if (userIdx !== -1) {
+            AppState.users[userIdx] = {
+                ...AppState.users[userIdx],
+                name: currentUser.name,
+                logColor: currentUser.logColor,
+                adminNo: currentUser.adminNo,
+                ...(isChangingPass ? { pass: currentUser.pass, password: currentUser.pass } : {})
+            };
+        } else {
+            AppState.users.push({ ...currentUser });
+        }
+
+        sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(currentUser));
+        const cloudSaved = await saveUsersStorage();
+        document.getElementById('activeOperatorName').textContent = currentUser.name || currentUser.username;
+        renderUsersTable();
+        renderTable();
+        closeMyAccountModal();
+        if (cloudSaved) {
+            showToast(isChangingPass ? "Password changed & synced to Google Sheets!" : "Account settings updated & synced.");
+            showCloudSyncSuccessBanner("Cloud Sync Successful", isChangingPass ? "Password updated and synchronized with Google Sheets." : "Account settings synchronized with Google Sheets.");
+        } else {
+            showToast("⚠️ Saved locally, but failed to sync account changes to Google Sheets.");
+        }
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = origBtnText; }
+    }
 }
 
 function getActiveSettingsAppsScriptUrl() {
@@ -3317,7 +3980,8 @@ async function fetchFromGoogleSheets(options = {}) {
 
 async function fetchUsersFromCloud(options = {}) {
     try {
-        let response = await fetchWithTimeout(getActiveSettingsAppsScriptUrl() + "?action=getUsers&sheet=Users&t=" + Date.now(), { method: 'GET' }, 10000);
+        const usersSheet = encodeURIComponent((AppState.settings?.integrations?.usersWorksheetName || "Users").trim() || "Users");
+        let response = await fetchWithTimeout(getActiveSettingsAppsScriptUrl() + "?action=getUsers&sheet=" + usersSheet + "&t=" + Date.now(), { method: 'GET' }, 10000);
         if (!response.ok) return false;
         let result = await response.json();
         const rawList = Array.isArray(result) ? result : (result && Array.isArray(result.users) ? result.users : []);
@@ -3438,13 +4102,30 @@ function loadUsersStorage() {
 
 async function saveUsersStorage() {
     localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(AppState.users));
+    const usersSheet = (AppState.settings?.integrations?.usersWorksheetName || "Users").trim() || "Users";
+    activeCloudWriteCount++;
+    lastCloudWriteAt = Date.now();
     try {
-        await fetchWithRetry(APPS_SCRIPT_URL, {
+        const resp = await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ action: "saveUsers", users: AppState.users })
+            body: JSON.stringify({ action: "saveUsers", sheet: usersSheet, users: AppState.users })
         }, 2);
-    } catch(e) {}
+        const rawText = await resp.text();
+        let resData = {};
+        try { resData = rawText ? JSON.parse(rawText) : {}; } catch (e) {}
+        if (resData && (resData.error || resData.success === false)) {
+            console.warn("saveUsersStorage backend error:", resData.error || resData.message);
+            return false;
+        }
+        return true;
+    } catch(e) {
+        console.warn("saveUsersStorage failed:", e);
+        return false;
+    } finally {
+        lastCloudWriteAt = Date.now();
+        activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
+    }
 }
 
 function populateDropdowns() {
@@ -4614,6 +5295,7 @@ function renderUsersTable() {
         if(u.canDeleteLogs) privs.push('Delete');
         if(u.canManageUsers) privs.push('Users');
         if(u.canAccessSettings) privs.push('Settings');
+        if(u.canFollowups === false) privs.push('No Follow-ups');
         const privsStr = privs.length > 0 ? privs.join(', ') : 'Standard Admin';
         const dateRangePart = (u.portalStartDate || u.portalEndDate)
             ? `${isoToMMDDYYYY(u.portalStartDate || u.portalEndDate)}${u.portalEndDate && u.portalEndDate !== u.portalStartDate ? ' to ' + isoToMMDDYYYY(u.portalEndDate) : ''} `
@@ -4669,6 +5351,7 @@ function openUserModal(index = null) {
         document.getElementById('formCanDeleteLogs').checked = !!u.canDeleteLogs;
         document.getElementById('formCanManageUsers').checked = !!u.canManageUsers;
         document.getElementById('formCanAccessSettings').checked = !!u.canAccessSettings;
+        if (document.getElementById('formCanFollowups')) document.getElementById('formCanFollowups').checked = (u.canFollowups !== false);
 
         const hasColor = u.logColor && u.logColor !== 'Default';
         document.getElementById('formEnableCustomColor').checked = hasColor;
@@ -4692,6 +5375,7 @@ function openUserModal(index = null) {
         document.getElementById('formCanDeleteLogs').checked = false;
         document.getElementById('formCanManageUsers').checked = false;
         document.getElementById('formCanAccessSettings').checked = false;
+        if (document.getElementById('formCanFollowups')) document.getElementById('formCanFollowups').checked = true;
         document.getElementById('formEnableCustomColor').checked = false;
         toggleColorPicker(false);
         document.getElementById('formUserLogColor').value = '#9a4e2a';
@@ -4722,6 +5406,7 @@ async function saveUserForm(e) {
     const canDeleteLogs = document.getElementById('formCanDeleteLogs').checked;
     const canManageUsers = document.getElementById('formCanManageUsers').checked;
     const canAccessSettings = document.getElementById('formCanAccessSettings').checked;
+    const canFollowups = document.getElementById('formCanFollowups') ? !!document.getElementById('formCanFollowups').checked : true;
     const useCustomColor = document.getElementById('formEnableCustomColor').checked;
     const logColor = useCustomColor ? document.getElementById('formUserLogColor').value : 'Default';
 
@@ -4732,7 +5417,7 @@ async function saveUserForm(e) {
 
     const editIdxStr = document.getElementById('editUserIndex').value;
     const editIdx = editIdxStr !== '' ? parseInt(editIdxStr, 10) : -1;
-    const userData = { username, name, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, logColor };
+    const userData = { username, name, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, canFollowups, logColor };
 
     if (editIdx >= 0 && AppState.users[editIdx]) {
         AppState.users[editIdx] = userData;
@@ -4785,6 +5470,7 @@ async function deleteUserAccount(idx) {
 function switchMainTab(tabName) {
     if (tabName === 'reports' && !canUserGenerateReports()) { showSystemAlert("Access Denied", "You do not have permission to access the Reports Generator.", "🔒"); return; }
     if (tabName === 'clipboard' && !isResponderClipboardEnabled()) { showSystemAlert("Disabled Feature", "Responder Clipboard is currently turned OFF by the Superadmin.", "🔒"); return; }
+    if (tabName === 'followups' && !isFollowupsTabEnabled()) { showSystemAlert("Disabled Feature", "For Follow-ups tab is currently turned OFF by the Superadmin.", "🔒"); return; }
     if (tabName === 'directory' && !isAdminTL() && !isSuperAdmin()) { showSystemAlert("Access Denied", "You do not have permission to access the LTO Directory.", "🔒"); return; }
     if (tabName === 'template' && !isAdminTL() && !isSuperAdmin()) { showSystemAlert("Access Denied", "You do not have permission to access the Endorsement Template Builder.", "🔒"); return; }
     if (tabName === 'users' && !canUserManageUsers()) { showSystemAlert("Access Denied", "You do not have permission to manage User Accounts.", "🔒"); return; }
@@ -4793,15 +5479,8 @@ function switchMainTab(tabName) {
     const offPage = document.getElementById('viewDirectoryOfficials');
     if (offPage) offPage.style.display = 'none';
 
-    const mainEl = document.getElementById('mainAppContent');
-    if (tabName === 'logs') {
-        document.body.classList.add('min-h-screen', 'lg:h-screen', 'lg:overflow-hidden');
-        if (mainEl) mainEl.classList.add('lg:overflow-hidden');
-    } else {
-        document.body.classList.remove('lg:h-screen', 'lg:overflow-hidden');
-        document.body.classList.add('min-h-screen');
-        if (mainEl) mainEl.classList.remove('lg:overflow-hidden');
-    }
+    document.body.classList.remove('h-screen', 'overflow-hidden', 'lg:h-screen', 'lg:overflow-hidden');
+    document.body.classList.add('min-h-screen');
 
     ['logs', 'followups', 'accomplishment', 'reports', 'workflow', 'clipboard', 'workday', 'directory', 'template', 'users', 'settings'].forEach(t => {
         const view = document.getElementById('view' + t.charAt(0).toUpperCase() + t.slice(1));
@@ -5370,34 +6049,55 @@ function getAllOfficersFromSuperadminSettings() {
 
 function populateReportPreparedByDropdown() {
     const sel = document.getElementById('repPreparedBySelect');
-    if (!sel) return;
-    const prevVal = sel.value;
+    const sel2 = document.getElementById('repPreparedBySelect2');
     const officers = getAllOfficersFromSuperadminSettings();
     const currentOpName = String(currentUser.name || currentUser.username || "").trim().toUpperCase();
 
-    sel.innerHTML = officers.map((off, idx) =>
-        `<option value="${idx}">${escapeHtml(off.name)} — ${escapeHtml(off.designation)}</option>`
-    ).join("");
+    if (sel) {
+        const prevVal = sel.value;
+        sel.innerHTML = officers.map((off, idx) =>
+            `<option value="${idx}">${escapeHtml(off.name)} — ${escapeHtml(off.designation)}</option>`
+        ).join("");
+        if (prevVal !== "" && officers[parseInt(prevVal, 10)]) {
+            sel.value = prevVal;
+        } else {
+            const matchIdx = officers.findIndex(o => o.name === currentOpName);
+            sel.value = matchIdx >= 0 ? String(matchIdx) : "0";
+        }
+    }
 
-    if (prevVal !== "" && officers[parseInt(prevVal, 10)]) {
-        sel.value = prevVal;
-    } else {
-        const matchIdx = officers.findIndex(o => o.name === currentOpName);
-        sel.value = matchIdx >= 0 ? String(matchIdx) : "0";
+    if (sel2) {
+        const prevVal2 = sel2.value;
+        sel2.innerHTML = `<option value="">None (Single Prepared By)</option>` + officers.map((off, idx) =>
+            `<option value="${idx}">${escapeHtml(off.name)} — ${escapeHtml(off.designation)}</option>`
+        ).join("");
+        if (prevVal2 !== "" && officers[parseInt(prevVal2, 10)]) {
+            sel2.value = prevVal2;
+        } else {
+            sel2.value = "";
+        }
     }
 }
 
-function getSelectedPreparedBySignatory() {
+function getSelectedPreparedBySignatories() {
     const sel = document.getElementById('repPreparedBySelect');
+    const sel2 = document.getElementById('repPreparedBySelect2');
     const officers = getAllOfficersFromSuperadminSettings();
     if (!officers.length) {
-        return {
+        return [{
             name: String(currentUser.name || "ADMIN").toUpperCase(),
             designation: "Public Relations Officer I"
-        };
+        }];
     }
-    const idx = sel ? parseInt(sel.value, 10) : 0;
-    return officers[idx] || officers[0];
+    const idx1 = sel ? parseInt(sel.value, 10) : 0;
+    const list = [officers[idx1] || officers[0]];
+    if (sel2 && sel2.value !== "") {
+        const idx2 = parseInt(sel2.value, 10);
+        if (!isNaN(idx2) && officers[idx2]) {
+            list.push(officers[idx2]);
+        }
+    }
+    return list;
 }
 
 function getSavedPortalsList() {
@@ -5734,7 +6434,8 @@ function generateReport() {
 
     groupCategoryRows.sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
     const groupSectionTotal = groupCategoryRows.reduce((sum, r) => sum + r.count, 0);
-    const GROUP_ROWS_PER_PAGE = 22;
+    const smartLimits = getSmartReportRowLimits(getSelectedReportPaperSize());
+    const GROUP_ROWS_PER_PAGE = smartLimits.groupRows;
     const groupChunks = [];
     if (groupCategoryRows.length === 0) {
         groupChunks.push({
@@ -5764,7 +6465,9 @@ function generateReport() {
             <div class="report-chart-card report-page-break space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                     <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Concern Categories by Group (${escapeHtml(filterGroup || 'All Groups')})${escapeHtml(pageSuffix)}</h4>
-                    ${chunkIdx === 0 ? `
+                    <div class="flex items-center gap-2 no-print">
+                        <button type="button" onclick="copyReportSectionAsImage(this, 'Concern_Categories_Group')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+                        ${chunkIdx === 0 ? `
                     <div class="flex items-center gap-1.5 no-print">
                         <label for="repCardCategoryGroupSelect" class="text-[10px] font-bold uppercase text-slate-500">Group:</label>
                         <select id="repCardCategoryGroupSelect" onchange="document.getElementById('repFilterCategoryGroup').value=this.value; generateReport();" class="bg-slate-100 border border-slate-300 rounded px-2 py-1 text-[11px] font-bold text-slate-800">
@@ -5772,6 +6475,7 @@ function generateReport() {
                             ${CATEGORY_GROUPS.map(g => `<option value="${escapeHtml(g)}" ${filterGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
                         </select>
                     </div>` : ''}
+                    </div>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="report-summary-table">
@@ -5849,7 +6553,7 @@ function generateReport() {
         </tr>
     `;
 
-    const MASTER_ROWS_PER_LANDSCAPE_PAGE = 14;
+    const MASTER_ROWS_PER_LANDSCAPE_PAGE = smartLimits.masterRows;
     const masterChunks = [];
     if (preparedConcernRows.length === 0) {
         masterChunks.push({ rowsHtml: `<tr><td colspan="${Math.max(1, masterPortals.length) + 3}" class="text-center text-slate-500 italic">No concern categories available.</td></tr>`, isLast: true });
@@ -5874,7 +6578,10 @@ function generateReport() {
                         <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(pageLabel)}</h4>
                         <p class="text-[10px] text-slate-600 mt-0.5">Period: <span class="font-mono font-bold">${isoToMMDDYYYY(startISO)} — ${isoToMMDDYYYY(endISO)}</span> • Concern Category &amp; Portal Tally</p>
                     </div>
-                    <span class="text-[10px] font-mono font-bold uppercase text-slate-600">${escapeHtml(pageCountLabel)}</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-[10px] font-mono font-bold uppercase text-slate-600">${escapeHtml(pageCountLabel)}</span>
+                        <button type="button" onclick="copyReportSectionAsImage(this, 'Summary_Issues_Portal_Tally')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+                    </div>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="report-summary-table">
@@ -6044,17 +6751,19 @@ function generateReport() {
         `
         : `<tr><td colspan="5" class="text-center text-slate-500 italic">No CO office endorsements recorded in this period.</td></tr>`;
 
-    const preparedByOfficer = getSelectedPreparedBySignatory();
+    const preparedByOfficers = getSelectedPreparedBySignatories();
     const baseSigList = ensureReportSignatoriesConfigured();
     const sigList = [
-        {
+        ...preparedByOfficers.map(off => ({
             blockLabel: "Prepared By",
-            name: preparedByOfficer.name,
-            designation: preparedByOfficer.designation
-        },
+            name: off.name,
+            designation: off.designation
+        })),
         ...baseSigList.filter(s => String(s.blockLabel || "").toLowerCase() !== "prepared by")
     ];
-    const sigColsClass = sigList.length <= 2 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-3";
+    const sigColsClass = sigList.length <= 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : (sigList.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3");
     const signatoriesBlockHtml = sigList.map(sig => `
         <div class="text-center border border-slate-200 rounded-lg p-3 bg-slate-50/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-8 text-left">${escapeHtml(sig.blockLabel || "Signatory")}:</p>
@@ -6072,6 +6781,8 @@ function generateReport() {
     if (!docEl) return;
 
     docEl.innerHTML = `
+        <div class="report-first-page space-y-2.5">
+        <div class="no-print flex justify-end"><button type="button" onclick="copyReportSectionAsImage(this, 'Page1_Executive_Top10')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button></div>
         ${headerHtml}
 
         <div class="report-kpi-grid grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -6093,9 +6804,12 @@ function generateReport() {
             </div>
         </div>
 
-        <!-- 1. TOP 10 CONCERN CATEGORIES (TALLIED BY CATEGORY & STATUS) -->
-        <div class="report-chart-card space-y-3">
-            <h4 class="report-chart-title">${escapeHtml(rc.hdrTop10)}</h4>
+        <!-- 1. TOP 10 CONCERN CATEGORIES (INCLUDED ON PAGE 1) -->
+        <div class="report-chart-card space-y-2.5">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrTop10)}</h4>
+                <button type="button" onclick="copyReportSectionAsImage(this, 'Top_10_Concerns_Issues')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+            </div>
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                 <div class="lg:col-span-6 overflow-x-auto">
                     <table class="report-summary-table">
@@ -6119,12 +6833,17 @@ function generateReport() {
             </div>
         </div>
 
-        <!-- 2. CONCERN CATEGORIES BY GROUP (PAGINATED PER PAGE) -->
+        </div>
+
+        <!-- 2. CONCERN CATEGORIES BY GROUP (SMART PAGINATED) -->
         ${groupCardsHtml}
 
         <!-- 3. PORTAL STATUS SUMMARY -->
         <div class="report-chart-card report-page-break space-y-2">
-            <h4 class="report-chart-title">${escapeHtml(rc.hdrPortalStatus)}</h4>
+            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrPortalStatus)}</h4>
+                <button type="button" onclick="copyReportSectionAsImage(this, 'Portal_Status_Summary')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+            </div>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
@@ -6142,14 +6861,20 @@ function generateReport() {
         </div>
 
         <!-- 3B. PORTAL DISTRIBUTION (PIE & BAR CHARTS) -->
-        <div class="report-chart-card space-y-2">
-            <h4 class="report-chart-title">Portal Distribution (Pie &amp; Bar Charts)</h4>
+        <div class="report-chart-card report-page-break space-y-2">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Portal Distribution (Pie &amp; Bar Charts)</h4>
+                <button type="button" onclick="copyReportSectionAsImage(this, 'Portal_Distribution_Charts')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+            </div>
             ${portalChartsHtml}
         </div>
 
         <!-- 4. REGIONAL BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
         <div class="report-chart-card report-page-break space-y-2">
-            <h4 class="report-chart-title">${escapeHtml(rc.hdrRegionalEndorsed)}</h4>
+            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrRegionalEndorsed)}</h4>
+                <button type="button" onclick="copyReportSectionAsImage(this, 'Endorsed_Regional_Offices')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+            </div>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
@@ -6167,13 +6892,16 @@ function generateReport() {
         </div>
 
         <!-- 4B. CO OFFICES BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
-        <div class="report-chart-card space-y-2">
-            <h4 class="report-chart-title">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE")}</h4>
+        <div class="report-chart-card report-page-break space-y-2">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE")}</h4>
+                <button type="button" onclick="copyReportSectionAsImage(this, 'Endorsed_Central_Office')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
+            </div>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
                         <tr>
-                            <th>${escapeHtml(rc.colCoOffice || "CO OFFICE")}</th>
+                            <th>${escapeHtml(rc.colCoOffice || "Office")}</th>
                             <th class="text-center">ENDORSED</th>
                             <th class="text-center">PENDING</th>
                             <th class="text-center">RESOLVED</th>
@@ -6190,6 +6918,7 @@ function generateReport() {
 
         <!-- 6. SIGNATORIES BLOCK AT THE END -->
         <div class="report-signatories-block pt-6 mt-4 border-t border-slate-200">
+            <div class="no-print flex justify-end mb-2"><button type="button" onclick="copyReportSectionAsImage(this, 'Signatories_Block')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button></div>
             <div class="grid ${sigColsClass} gap-4">
                 ${signatoriesBlockHtml}
             </div>
@@ -7351,6 +8080,38 @@ async function markApprovalNotificationRead(notifId) {
     saveAllSettingsToCloud(true);
 }
 
+const READ_FOLLOWUP_NOTIFS_KEY = "LTO_READ_FOLLOWUP_NOTIFS_2026";
+
+function getReadFollowupNotifKeysSet() {
+    try {
+        const raw = localStorage.getItem(READ_FOLLOWUP_NOTIFS_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr : []);
+    } catch (e) {
+        return new Set();
+    }
+}
+
+function addReadFollowupNotifKeys(keys) {
+    const set = getReadFollowupNotifKeysSet();
+    (keys || []).forEach(k => { if (k) set.add(String(k)); });
+    try {
+        localStorage.setItem(READ_FOLLOWUP_NOTIFS_KEY, JSON.stringify(Array.from(set).slice(-300)));
+    } catch (e) {}
+}
+
+function getFollowupNotifKey(type, ticket, extraVal) {
+    const ref = String(ticket?.referralNo || ticket?.rowIndex || ticket?.complainantName || '').trim().toLowerCase();
+    return `${type}|${ref}|${String(extraVal || '')}`;
+}
+
+function markFollowupNotificationRead(notifKey) {
+    addReadFollowupNotifKeys([notifKey]);
+    renderNotificationBellUI();
+    render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
+}
+
 async function markAllApprovalNotificationsRead() {
     const myNotifs = getMyApprovalNotifications();
     const ids = myNotifs.map(n => n.id).filter(Boolean);
@@ -7359,9 +8120,21 @@ async function markAllApprovalNotificationsRead() {
     AppState.settings.editApprovalNotifications = (AppState.settings.editApprovalNotifications || []).map(n =>
         n && idSet.has(n.id) ? { ...n, read: true } : n
     );
+
+    const overdueKeys = getOverdueEndorsedTicketsForCurrentUser().map(({ ticket, info }) =>
+        getFollowupNotifKey('ENDORSE', ticket, info.deadlineISO)
+    );
+    const expired24hKeys = get24HourExpiredTicketsForCurrentUser().map(({ ticket, dueMs }) =>
+        getFollowupNotifKey('24H', ticket, dueMs)
+    );
+    addReadFollowupNotifKeys([...overdueKeys, ...expired24hKeys]);
+
     persistLocalSettingsCache();
     renderNotificationBellUI();
+    render24HourReminderBanner();
+    renderEndorsementOverdueBanner();
     saveAllSettingsToCloud(true);
+    showToast("All notifications marked as read.");
 }
 
 function checkIncomingNotificationsPopup() {
@@ -7398,10 +8171,15 @@ function renderNotificationBellUI() {
     const pendingList = getPendingTicketEditsList();
     const myNotifs = getMyApprovalNotifications().slice().sort((a, b) => new Date(b.decidedAt || 0) - new Date(a.decidedAt || 0));
     const unreadMyNotifs = myNotifs.filter(n => !n.read);
+    const readFollowupSet = getReadFollowupNotifKeysSet();
     const overdueEndorsed = getOverdueEndorsedTicketsForCurrentUser();
     const expired24hList = get24HourExpiredTicketsForCurrentUser();
 
-    const unreadCount = (isPrivileged ? pendingList.length : unreadMyNotifs.length) + overdueEndorsed.length + expired24hList.length;
+    const unreadOverdueCount = overdueEndorsed.filter(({ ticket, info }) => !readFollowupSet.has(getFollowupNotifKey('ENDORSE', ticket, info.deadlineISO))).length;
+    const unread24hCount = expired24hList.filter(({ ticket, dueMs }) => !readFollowupSet.has(getFollowupNotifKey('24H', ticket, dueMs))).length;
+    const unreadFollowupsTotal = unreadOverdueCount + unread24hCount;
+
+    const unreadCount = (isPrivileged ? pendingList.length : unreadMyNotifs.length) + unreadFollowupsTotal;
 
     if (badge) {
         if (unreadCount > 0) {
@@ -7414,13 +8192,17 @@ function renderNotificationBellUI() {
     }
 
     if (markAllBtn) {
-        markAllBtn.classList.toggle('hidden', isPrivileged || unreadMyNotifs.length === 0);
+        const hasAnyMarkable = (!isPrivileged && unreadMyNotifs.length > 0) || unreadFollowupsTotal > 0;
+        markAllBtn.classList.toggle('hidden', !hasAnyMarkable);
     }
 
     if (!listEl) return;
 
-    const overdueHtml = overdueEndorsed.map(({ ticket, idx, info }) => `
-        <div class="bg-rose-950/50 border border-rose-500/60 rounded-lg p-2.5 space-y-1.5">
+    const overdueHtml = overdueEndorsed.map(({ ticket, idx, info }) => {
+        const fKey = getFollowupNotifKey('ENDORSE', ticket, info.deadlineISO);
+        const isRead = readFollowupSet.has(fKey);
+        return `
+        <div class="${isRead ? 'opacity-65 border-slate-800 bg-slate-950/50' : 'border-rose-500/60 bg-rose-950/50'} border rounded-lg p-2.5 space-y-1.5">
             <div class="flex items-center justify-between gap-2">
                 <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/40 text-[10px] font-extrabold">🚨 OVERDUE ENDORSEMENT</span>
                 <span class="font-mono font-bold text-amber-300">#${escapeHtml(ticket.referralNo || 'N/A')}</span>
@@ -7430,13 +8212,20 @@ function renderNotificationBellUI() {
             </p>
             <div class="flex items-center justify-between gap-2 pt-1 border-t border-rose-800/50">
                 <span class="text-[10px] text-slate-400">${escapeHtml(ticket.adminNo || '')} • ${escapeHtml(ticket.actionTaken || '')}</span>
-                <button type="button" onclick="closeNotificationDropdown(); openViewTicketModal(${idx});" class="px-2 py-0.5 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>
+                <div class="flex items-center gap-1.5">
+                    ${!isRead ? `<button type="button" onclick="markFollowupNotificationRead('${escapeHtml(fKey)}')" class="text-[10px] font-bold text-sky-400 hover:text-sky-300 cursor-pointer">Mark read</button>` : '<span class="text-[10px] text-slate-500">Read</span>'}
+                    <button type="button" onclick="markFollowupNotificationRead('${escapeHtml(fKey)}'); closeNotificationDropdown(); openViewTicketModal(${idx});" class="px-2 py-0.5 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>
+                </div>
             </div>
         </div>
-    `).join('');
+    `;
+    }).join('');
 
-    const expired24hHtml = expired24hList.map(({ ticket, idx, elapsedLabel }) => `
-        <div class="bg-amber-950/40 border border-amber-500/60 rounded-lg p-2.5 space-y-1.5">
+    const expired24hHtml = expired24hList.map(({ ticket, idx, dueMs, elapsedLabel }) => {
+        const fKey = getFollowupNotifKey('24H', ticket, dueMs);
+        const isRead = readFollowupSet.has(fKey);
+        return `
+        <div class="${isRead ? 'opacity-65 border-slate-800 bg-slate-950/50' : 'border-amber-500/60 bg-amber-950/40'} border rounded-lg p-2.5 space-y-1.5">
             <div class="flex items-center justify-between gap-2">
                 <span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 text-[10px] font-extrabold">⏰ 24H EXPIRED</span>
                 <span class="font-mono font-bold text-amber-300">#${escapeHtml(ticket.referralNo || 'N/A')}</span>
@@ -7446,10 +8235,14 @@ function renderNotificationBellUI() {
             </p>
             <div class="flex items-center justify-between gap-2 pt-1 border-t border-amber-800/40">
                 <span class="text-[10px] text-slate-400">${escapeHtml(ticket.adminNo || '')} • ${escapeHtml(ticket.actionTaken || '')}</span>
-                <button type="button" onclick="closeNotificationDropdown(); openViewTicketModal(${idx});" class="px-2 py-0.5 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>
+                <div class="flex items-center gap-1.5">
+                    ${!isRead ? `<button type="button" onclick="markFollowupNotificationRead('${escapeHtml(fKey)}')" class="text-[10px] font-bold text-sky-400 hover:text-sky-300 cursor-pointer">Mark read</button>` : '<span class="text-[10px] text-slate-500">Read</span>'}
+                    <button type="button" onclick="markFollowupNotificationRead('${escapeHtml(fKey)}'); closeNotificationDropdown(); openViewTicketModal(${idx});" class="px-2 py-0.5 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>
+                </div>
             </div>
         </div>
-    `).join('');
+    `;
+    }).join('');
 
     if (isPrivileged) {
         if (pendingList.length === 0 && overdueEndorsed.length === 0 && expired24hList.length === 0) {
@@ -8007,24 +8800,67 @@ function get24HourDueTimestamp(ticket) {
     return Date.now() + TIMER_24H_DURATION_MS;
 }
 
-function render24HourReminderBanner() {
-    if (AppState.settings?.notifications && AppState.settings.notifications.overdue24hBanner === false) {
-        const banner = document.getElementById('reminder24hBanner');
-        if (banner) banner.classList.add('hidden');
-        return;
+const DISMISSED_24H_BANNER_KEY = "LTO_DISMISSED_24H_BANNER_2026";
+const DISMISSED_ENDORSE_BANNER_KEY = "LTO_DISMISSED_ENDORSE_BANNER_2026";
+
+function getDismissedBannerKeys(storageKey) {
+    try {
+        const raw = sessionStorage.getItem(storageKey);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr : []);
+    } catch (e) {
+        return new Set();
     }
+}
+
+function addDismissedBannerKeys(storageKey, keys) {
+    const set = getDismissedBannerKeys(storageKey);
+    (keys || []).forEach(k => { if (k) set.add(String(k)); });
+    try {
+        sessionStorage.setItem(storageKey, JSON.stringify(Array.from(set).slice(-300)));
+    } catch (e) {}
+}
+
+function dismiss24hBanner() {
+    const banner = document.getElementById('reminder24hBanner');
+    if (banner) banner.classList.add('hidden');
+    const now = Date.now();
+    const keys = (AppState.tickets || [])
+        .map(t => ({ t, dueMs: get24HourDueTimestamp(t) }))
+        .filter(({ dueMs }) => dueMs !== null && now >= dueMs)
+        .map(({ t, dueMs }) => getFollowupNotifKey('24H', t, dueMs));
+    addDismissedBannerKeys(DISMISSED_24H_BANNER_KEY, keys);
+}
+
+function dismissEndorsementOverdueBanner() {
+    const banner = document.getElementById('endorsementOverdueBanner');
+    if (banner) banner.classList.add('hidden');
+    const keys = getOverdueEndorsedTicketsForCurrentUser().map(({ ticket, info }) =>
+        getFollowupNotifKey('ENDORSE', ticket, info.deadlineISO)
+    );
+    addDismissedBannerKeys(DISMISSED_ENDORSE_BANNER_KEY, keys);
+}
+
+function render24HourReminderBanner() {
     const banner = document.getElementById('reminder24hBanner');
     const textEl = document.getElementById('reminder24hBannerText');
     if (!banner || !textEl) return;
 
-    const now = Date.now();
-    const activeItems = (AppState.tickets || []).filter(t => get24HourDueTimestamp(t) !== null);
-    if (!activeItems.length) {
+    if ((AppState.settings?.notifications && AppState.settings.notifications.overdue24hBanner === false) || !isFollowupsTabEnabled()) {
         banner.classList.add('hidden');
         return;
     }
 
-    const dueNow = activeItems.filter(t => now >= get24HourDueTimestamp(t));
+    const now = Date.now();
+    const readSet = getReadFollowupNotifKeysSet();
+    const dismissedSet = getDismissedBannerKeys(DISMISSED_24H_BANNER_KEY);
+    const dueNow = (AppState.tickets || []).filter(t => {
+        const dueMs = get24HourDueTimestamp(t);
+        if (dueMs === null || now < dueMs) return false;
+        const k = getFollowupNotifKey('24H', t, dueMs);
+        return !readSet.has(k) && !dismissedSet.has(k);
+    });
+
     if (dueNow.length > 0) {
         const sampleRefs = dueNow.slice(0, 3).map(t => `#${t.referralNo || 'N/A'}`).join(', ');
         textEl.textContent = `24-Hour Follow-Up Due: ${dueNow.length} pending ticket(s) reached 24 hours (${sampleRefs}${dueNow.length > 3 ? ', ...' : ''}). Please review and update action/status.`;
@@ -8101,10 +8937,20 @@ function getOverdueEndorsedTicketsForCurrentUser() {
 function renderEndorsementOverdueBanner() {
     const banner = document.getElementById('endorsementOverdueBanner');
     const textEl = document.getElementById('endorsementOverdueBannerText');
-    const overdueList = getOverdueEndorsedTicketsForCurrentUser();
+    if (!isFollowupsTabEnabled()) {
+        if (banner) banner.classList.add('hidden');
+        return;
+    }
 
-    if (overdueList.length > 0) {
-        overdueList.forEach(({ ticket, info }) => {
+    const readSet = getReadFollowupNotifKeysSet();
+    const dismissedSet = getDismissedBannerKeys(DISMISSED_ENDORSE_BANNER_KEY);
+    const unreadOverdueList = getOverdueEndorsedTicketsForCurrentUser().filter(({ ticket, info }) => {
+        const k = getFollowupNotifKey('ENDORSE', ticket, info.deadlineISO);
+        return !readSet.has(k) && !dismissedSet.has(k);
+    });
+
+    if (unreadOverdueList.length > 0) {
+        unreadOverdueList.forEach(({ ticket, info }) => {
             const key = `${ticket.referralNo || ticket.rowIndex || ''}|${info.deadlineISO}`;
             if (key && !seenOverdueEndorseKeys.has(key)) {
                 seenOverdueEndorseKeys.add(key);
@@ -8112,8 +8958,8 @@ function renderEndorsementOverdueBanner() {
             }
         });
         if (banner && textEl) {
-            const sampleRefs = overdueList.slice(0, 3).map(({ ticket, info }) => `#${ticket.referralNo || 'N/A'} (${info.daysOverdue}d)`).join(', ');
-            textEl.textContent = `Endorsement Deadline Overdue: ${overdueList.length} pending endorsed ticket(s) passed the 20-working-day deadline (${sampleRefs}${overdueList.length > 3 ? ', ...' : ''}).`;
+            const sampleRefs = unreadOverdueList.slice(0, 3).map(({ ticket, info }) => `#${ticket.referralNo || 'N/A'} (${info.daysOverdue}d)`).join(', ');
+            textEl.textContent = `Endorsement Deadline Overdue: ${unreadOverdueList.length} pending endorsed ticket(s) passed the 20-working-day deadline (${sampleRefs}${unreadOverdueList.length > 3 ? ', ...' : ''}).`;
             banner.classList.remove('hidden');
         }
     } else if (banner) {
@@ -8299,6 +9145,84 @@ function renderFollowupsView() {
             </tr>
         `;
     }).join('');
+}
+
+function getFilteredFollowupsForExport() {
+    const scopeSel = document.getElementById('followupsScopeSelect');
+    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const scopeVal = scopeSel ? scopeSel.value : (isPrivileged ? 'all' : 'my');
+    const typeFilter = document.getElementById('followupsFilterType')?.value || 'all';
+    const allItems = getCombinedFollowupsList(scopeVal);
+    return allItems.filter(x => {
+        if (typeFilter === '24h') return x.is24hExpired;
+        if (typeFilter === 'endorse') return x.isEndorseOverdue;
+        return true;
+    });
+}
+
+function copyFollowupsTicketNumbers() {
+    const filtered = getFilteredFollowupsForExport();
+    if (!filtered.length) {
+        showToast("No follow-up ticket numbers to copy.");
+        return;
+    }
+    const refs = filtered.map(x => String(x.ticket.referralNo || 'N/A').trim()).filter(Boolean);
+    const text = refs.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+            showToast(`Copied ${refs.length} follow-up ticket number(s) to clipboard!`);
+        }).catch(() => {
+            showSystemAlert("Follow-up Ticket Numbers", text, "📋");
+        });
+    } else {
+        showSystemAlert("Follow-up Ticket Numbers", text, "📋");
+    }
+}
+
+function exportFollowupsCSV() {
+    const filtered = getFilteredFollowupsForExport();
+    if (!filtered.length) {
+        showToast("No follow-up tickets to export.");
+        return;
+    }
+    const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = ['No.', 'Ticket No.', 'Follow-Up Reason', 'Due / Elapsed', 'Admin No.', 'Platform', 'Date Received', 'Complainant', 'Action Taken', 'Status'];
+    const rows = filtered.map((item, i) => {
+        const t = item.ticket;
+        const reasons = [];
+        const dueParts = [];
+        if (item.is24hExpired) {
+            reasons.push('24H EXPIRED');
+            dueParts.push('24H: ' + item.elapsed24hLabel);
+        }
+        if (item.isEndorseOverdue) {
+            reasons.push(`PAST DUE (${item.endorseInfo.daysOverdue}d)`);
+            dueParts.push('Due: ' + item.endorseInfo.deadlineDisplay);
+        }
+        return [
+            i + 1,
+            t.referralNo || '',
+            reasons.join(' + '),
+            dueParts.join(' | '),
+            t.adminNo || '',
+            t.platform || '',
+            formatCleanDate(t.dateReceived || ''),
+            t.complainantName || '',
+            t.actionTaken || '',
+            t.status || 'Pending'
+        ].map(csvEscape).join(',');
+    });
+    const csvContent = '\uFEFF' + [header.map(csvEscape).join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `For_Follow_Ups_${getTodayISO()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${filtered.length} follow-up ticket(s) to CSV.`);
 }
 
 
@@ -9495,21 +10419,48 @@ function closeEndorsePreviewModal() {
     }
 }
 
-function printEndorsementLetter() {
+function printEndorsementLetter(singlePageOnly = false) {
     if (isEndorseLetterEditing) {
         setEndorsementEditState(false);
     }
     const modal = document.getElementById('endorsePreviewModal');
     const sourceMode = modal?.dataset?.previewSource || 'endorse';
+    const isRep = (sourceMode === 'report' || sourceMode === 'master-landscape');
     const printClass = sourceMode === 'report'
         ? 'printing-report'
         : (sourceMode === 'master-landscape' ? 'printing-report printing-master-landscape' : 'printing-endorse');
+    const zoomBox = document.getElementById('gsPrintZoomContainer');
+    const printArea = document.getElementById('endorseLetterPrintArea');
+    const frame = document.getElementById('gsPrintPaperFrame');
+    const prevZoomTransform = zoomBox ? zoomBox.style.transform : '';
+    const prevAreaPadding = printArea ? printArea.style.padding : '';
+    const prevFrameW = frame ? frame.style.width : '';
+    const prevFrameH = frame ? frame.style.minHeight : '';
+    if (zoomBox) zoomBox.style.transform = '';
+    if (printArea) printArea.style.padding = '';
+    if (frame) { frame.style.width = ''; frame.style.minHeight = ''; }
+
+    const pages = isRep ? ensureGsPageConfigs() : [];
+    pages.forEach((el, idx) => {
+        if (singlePageOnly) {
+            el.style.display = (idx === gsPrintSettings.activePageIdx) ? '' : 'none';
+        } else {
+            el.style.display = '';
+        }
+    });
+
     printClass.split(' ').forEach(c => document.body.classList.add(c));
     setTimeout(() => {
+        const fittedNodes = isRep ? autoFitReportPagesForPrint() : [];
         window.print();
         setTimeout(() => {
+            fittedNodes.forEach(el => { el.style.zoom = ''; });
             printClass.split(' ').forEach(c => document.body.classList.remove(c));
-        }, 350);
+            if (zoomBox) zoomBox.style.transform = prevZoomTransform;
+            if (printArea) printArea.style.padding = prevAreaPadding;
+            if (frame) { frame.style.width = prevFrameW; frame.style.minHeight = prevFrameH; }
+            if (isRep) applyGsPagePreviewVisibility();
+        }, 450);
     }, 150);
 }
 
@@ -9632,6 +10583,7 @@ function generateEndorsementLetter(e) {
     document.getElementById('endorseModal').style.display = 'none';
     const previewModal = document.getElementById('endorsePreviewModal');
     previewModal.dataset.previewSource = 'endorse';
+    configurePrintStudioMode('endorse');
     previewModal.style.display = 'flex';
 }
 

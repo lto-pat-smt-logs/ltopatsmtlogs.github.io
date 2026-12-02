@@ -192,6 +192,8 @@ body.light-mode .glass-panel {
 .report-bar-label {
     font-weight: 700;
     color: #1e293b;
+    line-height: 1.4;
+    padding-bottom: 2px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -229,17 +231,23 @@ body.light-mode .glass-panel {
         print-color-adjust: exact;
     }
     .report-a4-page {
+        display: block !important;
+        background: #ffffff !important;
         box-shadow: none !important;
         border-radius: 0 !important;
         max-width: 100% !important;
         width: 100% !important;
-        padding: 4mm 6mm !important;
-        gap: 10px !important;
+        padding: 0 !important;
+        margin: 0 !important;
         box-sizing: border-box;
+    }
+    .report-a4-page > * + * {
+        margin-top: 8px;
     }
     .report-chart-card,
     .report-kpi-grid,
     .report-signatories-block {
+        background: #ffffff !important;
         break-inside: avoid !important;
         page-break-inside: avoid !important;
     }
@@ -253,7 +261,7 @@ body.light-mode .glass-panel {
     .report-page-break {
         page-break-before: always !important;
         break-before: page !important;
-        margin-top: 6mm !important;
+        margin-top: 0 !important;
     }
     .report-landscape-page {
         page: landscapePage;
@@ -261,23 +269,43 @@ body.light-mode .glass-panel {
         break-before: page !important;
         page-break-after: always !important;
         break-after: page !important;
-        width: 78% !important;
-        max-width: 78% !important;
-        margin: 6mm auto 0 auto !important;
+        background: #ffffff !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 auto !important;
         box-shadow: none !important;
         border-radius: 0 !important;
-        padding: 5mm 6mm !important;
+        padding: 2mm 3mm !important;
         box-sizing: border-box;
         break-inside: avoid !important;
         page-break-inside: avoid !important;
     }
-    .report-landscape-page .report-summary-table th,
-    .report-landscape-page .report-summary-table td {
-        padding: 4px 6px !important;
+    .report-a4-page .overflow-x-auto,
+    .report-landscape-page .overflow-x-auto {
+        overflow: visible !important;
+    }
+    .report-first-page .report-summary-table th,
+    .report-first-page .report-summary-table td {
+        padding: 4px 7px !important;
+        font-size: 10px !important;
+    }
+    .report-first-page .report-bar-row {
+        margin-bottom: 3px !important;
         font-size: 9.5px !important;
     }
+    .report-first-page .report-chart-card {
+        padding: 10px !important;
+    }
+    .report-landscape-page .report-summary-table th,
+    .report-landscape-page .report-summary-table td {
+        padding: 3px 4px !important;
+        font-size: 8.5px !important;
+        line-height: 1.2 !important;
+    }
     .report-landscape-page .report-summary-table th {
-        white-space: nowrap;
+        white-space: normal !important;
+        word-break: normal !important;
+        overflow-wrap: break-word !important;
     }
     .report-summary-table {
         width: 100% !important;
@@ -291,8 +319,8 @@ body.light-mode .glass-panel {
 }
 
 .report-landscape-page {
-    width: 78%;
-    max-width: 1000px;
+    width: 96%;
+    max-width: 1260px;
     margin: 0 auto;
     background: #ffffff;
     color: #0f172a;
@@ -338,4 +366,52 @@ body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerTitle {
 
 body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerMessage {
     color: #334155;
+}
+
+.gs-margin-line {
+    position: absolute;
+    z-index: 35;
+}
+.gs-margin-h {
+    left: 0;
+    right: 0;
+    height: 12px;
+    margin-top: -6px;
+    border-top: 2px dashed #2563eb;
+    cursor: ns-resize;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+}
+.gs-margin-v {
+    top: 0;
+    bottom: 0;
+    width: 12px;
+    margin-left: -6px;
+    border-left: 2px dashed #2563eb;
+    cursor: ew-resize;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+}
+.gs-margin-pill {
+    background: #ffffff;
+    border: 1.5px dashed #2563eb;
+    border-radius: 4px;
+    padding: 3px 6px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+    display: inline-flex;
+    flex-direction: column;
+    gap: 1px;
+    pointer-events: auto;
+}
+.gs-margin-num {
+    width: 52px;
+    border-bottom: 1px solid #94a3b8;
+    font-size: 11px;
+    font-weight: 700;
+    color: #0f172a;
+    background: transparent;
+    outline: none;
+    text-align: left;
 }
