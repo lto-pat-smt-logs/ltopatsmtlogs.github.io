@@ -1,4 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
+const APP_BUILD_VERSION = "20261202v24";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2712,6 +2713,23 @@ function setupSessionAndIdleGuards() {
     });
 }
 
+async function checkAndApplyRemoteBuildUpdate() {
+    if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
+    try {
+        const resp = await fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' });
+        if (!resp.ok) return;
+        const htmlText = await resp.text();
+        const m = htmlText.match(/app\.js\?v=([A-Za-z0-9_.-]+)/);
+        if (m && m[1] && m[1] !== APP_BUILD_VERSION) {
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('v') !== m[1]) {
+                url.searchParams.set('v', m[1]);
+                window.location.replace(url.toString());
+            }
+        }
+    } catch (e) {}
+}
+
 async function initSystem() {
     if (!enforceActiveSessionOrRedirect()) return;
     setupSessionAndIdleGuards();
@@ -2812,6 +2830,7 @@ async function initSystem() {
         }
     })();
 
+    checkAndApplyRemoteBuildUpdate();
     const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
     setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner(); }, TIMER_24H_CHECK_INTERVAL_MS);
