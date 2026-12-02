@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261202v24";
+const APP_BUILD_VERSION = "20261202v26";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -824,6 +824,7 @@ async function saveEnhancedSettingsForm() {
     } else {
         render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
     }
 
     lastSettingsSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -2624,6 +2625,7 @@ async function pollRealtimeUpdates() {
                 updateKPIs();
                 render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
                 if (document.getElementById('viewReports')?.style.display !== 'none' && document.getElementById('repStartDate')?.value && document.getElementById('repEndDate')?.value) {
                     generateReport();
                 }
@@ -2785,6 +2787,7 @@ async function initSystem() {
     renderSnippets();
     render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
     updateSyncStatusBadge("syncing");
 
     (async () => {
@@ -2815,6 +2818,7 @@ async function initSystem() {
             renderSavedOffDatesSummary();
             render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
             checkIncomingNotificationsPopup();
             renderNotificationBellUI();
             updateUIPrivileges();
@@ -2833,7 +2837,8 @@ async function initSystem() {
     checkAndApplyRemoteBuildUpdate();
     const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
-    setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner(); }, TIMER_24H_CHECK_INTERVAL_MS);
+    setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView(); }, TIMER_24H_CHECK_INTERVAL_MS);
     window.addEventListener('focus', () => { pollRealtimeUpdates(); });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) pollRealtimeUpdates();
@@ -2877,6 +2882,7 @@ async function fetchAllCloudData() {
         renderSavedOffDatesSummary();
         render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
         checkIncomingNotificationsPopup();
         renderNotificationBellUI();
         updateUIPrivileges();
@@ -4789,21 +4795,21 @@ function switchMainTab(tabName) {
 
     const mainEl = document.getElementById('mainAppContent');
     if (tabName === 'logs') {
-        document.body.classList.add('h-screen', 'overflow-hidden');
-        document.body.classList.remove('min-h-screen');
-        if (mainEl) mainEl.classList.add('overflow-hidden');
+        document.body.classList.add('min-h-screen', 'lg:h-screen', 'lg:overflow-hidden');
+        if (mainEl) mainEl.classList.add('lg:overflow-hidden');
     } else {
-        document.body.classList.remove('h-screen', 'overflow-hidden');
+        document.body.classList.remove('lg:h-screen', 'lg:overflow-hidden');
         document.body.classList.add('min-h-screen');
-        if (mainEl) mainEl.classList.remove('overflow-hidden');
+        if (mainEl) mainEl.classList.remove('lg:overflow-hidden');
     }
 
-    ['logs', 'accomplishment', 'reports', 'workflow', 'clipboard', 'workday', 'directory', 'template', 'users', 'settings'].forEach(t => {
+    ['logs', 'followups', 'accomplishment', 'reports', 'workflow', 'clipboard', 'workday', 'directory', 'template', 'users', 'settings'].forEach(t => {
         const view = document.getElementById('view' + t.charAt(0).toUpperCase() + t.slice(1));
         const btn = document.getElementById('tabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
         if (t === tabName) {
             if(view) view.style.display = 'flex';
             if(btn) { btn.classList.add('text-sky-400', 'border-sky-400'); btn.classList.remove('text-slate-400', 'border-transparent'); }
+            if(t === 'followups') renderFollowupsView();
             if(t === 'directory') renderDirectoryTable();
             if(t === 'template') renderTemplateEditorUI();
             if(t === 'users') renderUsersTable();
@@ -7393,8 +7399,9 @@ function renderNotificationBellUI() {
     const myNotifs = getMyApprovalNotifications().slice().sort((a, b) => new Date(b.decidedAt || 0) - new Date(a.decidedAt || 0));
     const unreadMyNotifs = myNotifs.filter(n => !n.read);
     const overdueEndorsed = getOverdueEndorsedTicketsForCurrentUser();
+    const expired24hList = get24HourExpiredTicketsForCurrentUser();
 
-    const unreadCount = (isPrivileged ? pendingList.length : unreadMyNotifs.length) + overdueEndorsed.length;
+    const unreadCount = (isPrivileged ? pendingList.length : unreadMyNotifs.length) + overdueEndorsed.length + expired24hList.length;
 
     if (badge) {
         if (unreadCount > 0) {
@@ -7428,12 +7435,28 @@ function renderNotificationBellUI() {
         </div>
     `).join('');
 
+    const expired24hHtml = expired24hList.map(({ ticket, idx, elapsedLabel }) => `
+        <div class="bg-amber-950/40 border border-amber-500/60 rounded-lg p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+                <span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 text-[10px] font-extrabold">⏰ 24H EXPIRED</span>
+                <span class="font-mono font-bold text-amber-300">#${escapeHtml(ticket.referralNo || 'N/A')}</span>
+            </div>
+            <p class="text-[11px] text-slate-200">
+                <strong>${escapeHtml(ticket.complainantName || 'Complainant')}</strong> — 24-hour follow-up timer expired (<span class="font-mono font-bold text-amber-300">${escapeHtml(elapsedLabel)}</span>).
+            </p>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-amber-800/40">
+                <span class="text-[10px] text-slate-400">${escapeHtml(ticket.adminNo || '')} • ${escapeHtml(ticket.actionTaken || '')}</span>
+                <button type="button" onclick="closeNotificationDropdown(); openViewTicketModal(${idx});" class="px-2 py-0.5 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>
+            </div>
+        </div>
+    `).join('');
+
     if (isPrivileged) {
-        if (pendingList.length === 0 && overdueEndorsed.length === 0) {
+        if (pendingList.length === 0 && overdueEndorsed.length === 0 && expired24hList.length === 0) {
             listEl.innerHTML = `<p class="text-center text-slate-400 italic py-6">No pending notifications.</p>`;
             return;
         }
-        listEl.innerHTML = overdueHtml + pendingList.map(req => `
+        listEl.innerHTML = overdueHtml + expired24hHtml + pendingList.map(req => `
             <div class="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-mono font-bold text-amber-300">#${escapeHtml(req.referralNo || 'N/A')}</span>
@@ -7453,7 +7476,7 @@ function renderNotificationBellUI() {
         const myUsername = String(currentUser.username || '').trim().toLowerCase();
         const myPending = pendingList.filter(req => String(req.requestedByUsername || '').trim().toLowerCase() === myUsername);
 
-        if (myNotifs.length === 0 && myPending.length === 0 && overdueEndorsed.length === 0) {
+        if (myNotifs.length === 0 && myPending.length === 0 && overdueEndorsed.length === 0 && expired24hList.length === 0) {
             listEl.innerHTML = `<p class="text-center text-slate-400 italic py-6">No notifications yet.</p>`;
             return;
         }
@@ -7492,7 +7515,7 @@ function renderNotificationBellUI() {
             </div>
         `).join('');
 
-        listEl.innerHTML = overdueHtml + decisionsHtml + pendingHtml;
+        listEl.innerHTML = overdueHtml + expired24hHtml + decisionsHtml + pendingHtml;
     }
 }
 
@@ -7819,6 +7842,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
         updateKPIs();
         render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
         document.getElementById('ticketModal').style.display = 'none';
         updateSyncStatusBadge("syncing");
         showToast(isEditing ? "Ticket updated locally — syncing to cloud..." : "Ticket saved locally — syncing to cloud...");
@@ -7921,6 +7945,7 @@ async function deleteTicket(idx) {
         updateKPIs();
         render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
 
         activeCloudWriteCount++;
         lastCloudWriteAt = Date.now();
@@ -8110,6 +8135,170 @@ function filterOverdueEndorsementsInTable() {
         scopeSel.value = 'all';
     }
     renderTable();
+}
+
+function formatElapsedDuration(ms) {
+    const mins = Math.max(1, Math.floor(ms / 60000));
+    const days = Math.floor(mins / 1440);
+    const hrs = Math.floor((mins % 1440) / 60);
+    const remMins = mins % 60;
+    if (days > 0) return `${days}d ${hrs}h overdue`;
+    if (hrs > 0) return `${hrs}h ${remMins}m overdue`;
+    return `${remMins}m overdue`;
+}
+
+function get24HourExpiredTicketsForCurrentUser(forceAllScope = null) {
+    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const useAll = forceAllScope !== null ? forceAllScope : isPrivileged;
+    const now = Date.now();
+    const out = [];
+    (AppState.tickets || []).forEach((t, idx) => {
+        if (!useAll && !isTicketOwnedByCurrentUser(t)) return;
+        const dueMs = get24HourDueTimestamp(t);
+        if (dueMs !== null && now >= dueMs) {
+            out.push({
+                ticket: t,
+                idx,
+                dueMs,
+                overdueMs: now - dueMs,
+                elapsedLabel: formatElapsedDuration(now - dueMs)
+            });
+        }
+    });
+    return out;
+}
+
+function getCombinedFollowupsList(scopeMode = null) {
+    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const useAll = scopeMode ? (scopeMode === 'all' && isPrivileged) : isPrivileged;
+    const now = Date.now();
+    const items = [];
+
+    (AppState.tickets || []).forEach((t, idx) => {
+        if (!t) return;
+        const statusLower = String(t.status || '').trim().toLowerCase();
+        if (statusLower === 'closed' || statusLower === 'resolved') return;
+        if (!useAll && !isTicketOwnedByCurrentUser(t)) return;
+
+        const due24Ms = get24HourDueTimestamp(t);
+        const is24hExpired = due24Ms !== null && now >= due24Ms;
+        const endorseInfo = getEndorsementDeadlineInfo(t);
+        const isEndorseOverdue = !!(endorseInfo && endorseInfo.isOverdue);
+
+        if (is24hExpired || isEndorseOverdue) {
+            items.push({
+                ticket: t,
+                idx,
+                is24hExpired,
+                overdue24hMs: is24hExpired ? (now - due24Ms) : 0,
+                elapsed24hLabel: is24hExpired ? formatElapsedDuration(now - due24Ms) : '',
+                isEndorseOverdue,
+                endorseInfo
+            });
+        }
+    });
+
+    items.sort((a, b) => {
+        const aDays = a.isEndorseOverdue ? a.endorseInfo.daysOverdue : 0;
+        const bDays = b.isEndorseOverdue ? b.endorseInfo.daysOverdue : 0;
+        if (bDays !== aDays) return bDays - aDays;
+        return b.overdue24hMs - a.overdue24hMs;
+    });
+
+    return items;
+}
+
+function updateFollowupsBadgeAndView() {
+    const badge = document.getElementById('followupsTabBadge');
+    const items = getCombinedFollowupsList();
+    if (badge) {
+        if (items.length > 0) {
+            badge.textContent = String(items.length);
+            badge.classList.remove('hidden');
+        } else {
+            badge.textContent = '0';
+            badge.classList.add('hidden');
+        }
+    }
+    const viewEl = document.getElementById('viewFollowups');
+    if (viewEl && viewEl.style.display !== 'none') {
+        renderFollowupsView();
+    }
+}
+
+function renderFollowupsView() {
+    const scopeSel = document.getElementById('followupsScopeSelect');
+    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    if (scopeSel) {
+        if (!isPrivileged) {
+            scopeSel.value = 'my';
+            scopeSel.disabled = true;
+        } else {
+            scopeSel.disabled = false;
+        }
+    }
+    const scopeVal = scopeSel ? scopeSel.value : (isPrivileged ? 'all' : 'my');
+    const typeFilter = document.getElementById('followupsFilterType')?.value || 'all';
+
+    const allItems = getCombinedFollowupsList(scopeVal);
+    const total24h = allItems.filter(x => x.is24hExpired).length;
+    const totalEndorse = allItems.filter(x => x.isEndorseOverdue).length;
+
+    if (document.getElementById('fuTotalCount')) document.getElementById('fuTotalCount').textContent = String(allItems.length);
+    if (document.getElementById('fu24hCount')) document.getElementById('fu24hCount').textContent = String(total24h);
+    if (document.getElementById('fuOverdueCount')) document.getElementById('fuOverdueCount').textContent = String(totalEndorse);
+
+    const filtered = allItems.filter(x => {
+        if (typeFilter === '24h') return x.is24hExpired;
+        if (typeFilter === 'endorse') return x.isEndorseOverdue;
+        return true;
+    });
+
+    const tbody = document.getElementById('followupsTableBody');
+    if (!tbody) return;
+    if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-slate-400 text-xs">No pending tickets requiring follow-up right now.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = filtered.map((item, rowNum) => {
+        const t = item.ticket;
+        const reasonBadges = [];
+        const dueDetails = [];
+        if (item.is24hExpired) {
+            reasonBadges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950/90 text-amber-300 border border-amber-500/60">⏰ 24H EXPIRED</span>`);
+            dueDetails.push(`24H: ${escapeHtml(item.elapsed24hLabel)}`);
+        }
+        if (item.isEndorseOverdue) {
+            reasonBadges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950 text-rose-200 border border-rose-500/70">🚨 PAST DUE (${item.endorseInfo.daysOverdue}d)</span>`);
+            dueDetails.push(`Due: ${escapeHtml(item.endorseInfo.deadlineDisplay)}`);
+        }
+        const canEdit = canMutateTicket(t);
+        const editBtn = canEdit
+            ? `<button type="button" onclick="openEditModal(${item.idx})" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-[10px] font-bold cursor-pointer" title="Update Ticket">✏️</button>`
+            : '';
+
+        return `
+            <tr style="background-color: rgba(220, 38, 38, 0.14);">
+                <td class="text-center font-mono text-slate-400">${rowNum + 1}</td>
+                <td class="text-center whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1">
+                        <button type="button" onclick="openViewTicketModal(${item.idx})" class="px-2 py-1 bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-700/60 rounded text-[10px] font-bold cursor-pointer" title="View Ticket">👁️</button>
+                        ${editBtn}
+                    </div>
+                </td>
+                <td><div class="flex flex-wrap gap-1">${reasonBadges.join('')}</div></td>
+                <td class="font-bold text-slate-200 whitespace-nowrap">${escapeHtml(t.adminNo || '')}</td>
+                <td><span class="chip-pill">${escapeHtml(t.platform || '')}</span></td>
+                <td class="font-mono font-bold text-amber-400 whitespace-nowrap">${escapeHtml(t.referralNo || '')}</td>
+                <td class="font-mono text-slate-300 whitespace-nowrap">${escapeHtml(formatCleanDate(t.dateReceived))}</td>
+                <td class="font-semibold text-slate-100">${escapeHtml(t.complainantName || '')}</td>
+                <td class="text-[11px] text-sky-400 font-semibold">${escapeHtml(t.actionTaken || '')}</td>
+                <td class="text-[11px] font-mono text-rose-300 whitespace-nowrap">${dueDetails.join(' • ')}</td>
+                <td class="text-center"><span class="badge-pending">${escapeHtml(t.status || 'Pending')}</span></td>
+            </tr>
+        `;
+    }).join('');
 }
 
 
@@ -8474,6 +8663,7 @@ async function deleteAllLogsForSelectedDate() {
             updateKPIs();
             render24HourReminderBanner();
     renderEndorsementOverdueBanner();
+    updateFollowupsBadgeAndView();
 
             let anyFailed = false;
             for (const item of deletedItems) {
