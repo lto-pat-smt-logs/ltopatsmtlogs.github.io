@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby3z2m4DF2KW22E4nRtx5zNC0ziQ7uKsLNFpYYtvlIe23qno8Ilm0QGEBT7YjruM7zH/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -208,6 +208,8 @@ let AppState = {
             notedDesig: "Head, LTO COMMS/CPAO"
         },
         preferences: {
+            systemName: "PAT/SMT Logs System",
+            systemSubtitle: "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal",
             colorMode: "dark",
             accentTheme: "sky",
             denseTableMode: false,
@@ -252,6 +254,17 @@ let pickerViewMonth = 10;
 function getCurrentColorMode() {
     const mode = String(AppState.settings?.preferences?.colorMode || "dark").toLowerCase().trim();
     return mode === "light" ? "light" : "dark";
+}
+
+function applySystemBranding() {
+    const pref = AppState.settings?.preferences || {};
+    const sysName = String(pref.systemName || "PAT/SMT Logs System").trim() || "PAT/SMT Logs System";
+    const sysSubtitle = String(pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal").trim();
+    const titleEl = document.getElementById("headerSystemTitle");
+    const subEl = document.getElementById("headerSystemSubtitle");
+    if (titleEl) titleEl.textContent = sysName;
+    if (subEl && sysSubtitle) subEl.textContent = sysSubtitle;
+    document.title = sysName;
 }
 
 function applyThemeMode(mode) {
@@ -397,6 +410,8 @@ function getDefaultSettingsObject() {
             notedDesig: "Head, LTO COMMS/CPAO"
         },
         preferences: {
+            systemName: "PAT/SMT Logs System",
+            systemSubtitle: "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal",
             colorMode: "dark",
             accentTheme: "sky",
             denseTableMode: false,
@@ -664,6 +679,10 @@ function populateEnhancedSettingsUI() {
     }
 
     // Preferences section
+    const sysNameIn = document.getElementById("cfgPrefSystemName");
+    const sysSubIn = document.getElementById("cfgPrefSystemSubtitle");
+    if (sysNameIn) sysNameIn.value = pref.systemName || "PAT/SMT Logs System";
+    if (sysSubIn) sysSubIn.value = pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal";
     const modeSel = document.getElementById("cfgPrefColorMode");
     const themeSel = document.getElementById("cfgPrefAccentTheme");
     const denseChk = document.getElementById("cfgPrefDenseMode");
@@ -765,6 +784,8 @@ async function saveEnhancedSettingsForm() {
     AppState.settings.enableResponderClipboard = !!document.getElementById("cfgEnableResponderClipboard")?.checked;
     AppState.settings.reportColumns = readReportColumnsFromInputs();
     AppState.settings.preferences = {
+        systemName: (document.getElementById("cfgPrefSystemName")?.value || "PAT/SMT Logs System").trim() || "PAT/SMT Logs System",
+        systemSubtitle: (document.getElementById("cfgPrefSystemSubtitle")?.value || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal").trim(),
         colorMode: selectedColorMode,
         accentTheme: document.getElementById("cfgPrefAccentTheme")?.value || "sky",
         denseTableMode: !!document.getElementById("cfgPrefDenseMode")?.checked,
@@ -794,6 +815,7 @@ async function saveEnhancedSettingsForm() {
     const nextLogsSheet = getActiveLogsWorksheetName();
 
     applyThemeMode(selectedColorMode);
+    applySystemBranding();
 
     const banner24h = document.getElementById("reminder24hBanner");
     if (banner24h && !AppState.settings.notifications.overdue24hBanner) {
@@ -866,6 +888,7 @@ function cancelEnhancedSettingsChanges() {
         () => {
             populateEnhancedSettingsUI();
             applyThemeMode(getCurrentColorMode());
+    applySystemBranding();
             markSettingsDirty(false);
             switchMainTab("logs");
         },
@@ -2698,6 +2721,7 @@ async function initSystem() {
 
     loadLocalSettingsCache();
     applyThemeMode(getCurrentColorMode());
+    applySystemBranding();
     ensureCategoryGroupsInitialized();
     loadCustomAccomplishmentsStorage();
     loadOffDatesStorage();
@@ -2756,6 +2780,7 @@ async function initSystem() {
                 fetchOffDatesFromCloud({ skipRender: true })
             ]);
             applyThemeMode(getCurrentColorMode());
+    applySystemBranding();
             checkScheduledPortalAssignment();
             applyDefaultViewScopeForUser();
             loadReportConfigToUI();
@@ -2818,6 +2843,7 @@ async function fetchAllCloudData() {
             await flushPendingSyncQueue(false);
         }
         applyThemeMode(getCurrentColorMode());
+    applySystemBranding();
         checkScheduledPortalAssignment();
         loadReportConfigToUI();
         populateEnhancedSettingsUI();
@@ -4809,6 +4835,7 @@ function handleLogoUpload(event, logoNum) {
             AppState.settings.reportConfig[`logo${logoNum}Url`] = dataUrl;
             persistLocalSettingsCache();
             renderReportLogoPreviews();
+            renderReportHeaderLivePreview();
             showToast(`Logo ${logoNum} loaded.`);
         };
         img.src = e.target.result;
@@ -4823,6 +4850,7 @@ function removeReportLogo(logoNum) {
     if (fileInput) fileInput.value = "";
     persistLocalSettingsCache();
     renderReportLogoPreviews();
+    renderReportHeaderLivePreview();
     showToast(`Logo ${logoNum} removed.`);
 }
 
@@ -4837,7 +4865,86 @@ function loadReportConfigToUI() {
     if(document.getElementById('cfgHeaderSpacing')) document.getElementById('cfgHeaderSpacing').value = c.headerSpacing || 'standard';
     if(document.getElementById('cfgNotedName')) document.getElementById('cfgNotedName').value = c.notedName || 'MARY MAY M. JACOB';
     if(document.getElementById('cfgNotedDesig')) document.getElementById('cfgNotedDesig').value = c.notedDesig || 'Head, LTO COMMS/CPAO';
+
+    const offX = Number(c.logoOffsetX || 0);
+    const offY = Number(c.logoOffsetY || 0);
+    const sizePx = Number(c.logoSizePx || 48);
+    if (document.getElementById('cfgLogoOffsetX')) document.getElementById('cfgLogoOffsetX').value = String(offX);
+    if (document.getElementById('cfgLogoOffsetY')) document.getElementById('cfgLogoOffsetY').value = String(offY);
+    if (document.getElementById('cfgLogoSizePx')) document.getElementById('cfgLogoSizePx').value = String(sizePx);
+    if (document.getElementById('cfgLogoOffsetXVal')) document.getElementById('cfgLogoOffsetXVal').textContent = `${offX}px`;
+    if (document.getElementById('cfgLogoOffsetYVal')) document.getElementById('cfgLogoOffsetYVal').textContent = `${offY}px`;
+    if (document.getElementById('cfgLogoSizePxVal')) document.getElementById('cfgLogoSizePxVal').textContent = `${sizePx}px`;
+
     renderReportLogoPreviews();
+    renderReportHeaderLivePreview();
+}
+
+function onReportLogoSliderChange() {
+    const offX = parseInt(document.getElementById('cfgLogoOffsetX')?.value || '0', 10) || 0;
+    const offY = parseInt(document.getElementById('cfgLogoOffsetY')?.value || '0', 10) || 0;
+    const sizePx = parseInt(document.getElementById('cfgLogoSizePx')?.value || '48', 10) || 48;
+    if (document.getElementById('cfgLogoOffsetXVal')) document.getElementById('cfgLogoOffsetXVal').textContent = `${offX}px`;
+    if (document.getElementById('cfgLogoOffsetYVal')) document.getElementById('cfgLogoOffsetYVal').textContent = `${offY}px`;
+    if (document.getElementById('cfgLogoSizePxVal')) document.getElementById('cfgLogoSizePxVal').textContent = `${sizePx}px`;
+    renderReportHeaderLivePreview();
+}
+
+function resetReportLogoPosition() {
+    if (document.getElementById('cfgLogoOffsetX')) document.getElementById('cfgLogoOffsetX').value = '0';
+    if (document.getElementById('cfgLogoOffsetY')) document.getElementById('cfgLogoOffsetY').value = '0';
+    if (document.getElementById('cfgLogoSizePx')) document.getElementById('cfgLogoSizePx').value = '48';
+    onReportLogoSliderChange();
+}
+
+function renderReportHeaderLivePreview() {
+    const box = document.getElementById('reportHeaderLivePreviewBox');
+    if (!box) return;
+    const baseCfg = AppState.settings.reportConfig || {};
+    const draftCfg = {
+        ...baseCfg,
+        republic: document.getElementById('cfgRepRepublic')?.value.trim() || baseCfg.republic || 'Republic of the Philippines',
+        department: document.getElementById('cfgRepDept')?.value.trim() || baseCfg.department || 'Department of Transportation',
+        agency: document.getElementById('cfgRepAgency')?.value.trim() || baseCfg.agency || 'LAND TRANSPORTATION OFFICE',
+        office: document.getElementById('cfgRepOffice')?.value.trim() || baseCfg.office || 'Central Public Assistance Office (CPAO)',
+        logoAlignment: document.getElementById('cfgLogoAlignment')?.value || baseCfg.logoAlignment || 'left',
+        headerTextAlign: document.getElementById('cfgHeaderTextAlign')?.value || baseCfg.headerTextAlign || 'center',
+        headerSpacing: document.getElementById('cfgHeaderSpacing')?.value || baseCfg.headerSpacing || 'standard',
+        logoOffsetX: parseInt(document.getElementById('cfgLogoOffsetX')?.value || '0', 10) || 0,
+        logoOffsetY: parseInt(document.getElementById('cfgLogoOffsetY')?.value || '0', 10) || 0,
+        logoSizePx: parseInt(document.getElementById('cfgLogoSizePx')?.value || '48', 10) || 48
+    };
+    box.innerHTML = buildReportPageHeaderHtml(draftCfg, '', '', '', 0, 0, '');
+    box.querySelectorAll('.report-header-logo-draggable').forEach(el => {
+        el.style.cursor = 'grab';
+        el.title = 'Drag to slide logo position';
+        el.onpointerdown = (ev) => {
+            ev.preventDefault();
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const initOffX = parseInt(document.getElementById('cfgLogoOffsetX')?.value || '0', 10) || 0;
+            const initOffY = parseInt(document.getElementById('cfgLogoOffsetY')?.value || '0', 10) || 0;
+            el.style.cursor = 'grabbing';
+            const onMove = (mEv) => {
+                const nextX = Math.max(-150, Math.min(240, initOffX + Math.round(mEv.clientX - startX)));
+                const nextY = Math.max(-40, Math.min(40, initOffY + Math.round(mEv.clientY - startY)));
+                if (document.getElementById('cfgLogoOffsetX')) document.getElementById('cfgLogoOffsetX').value = String(nextX);
+                if (document.getElementById('cfgLogoOffsetY')) document.getElementById('cfgLogoOffsetY').value = String(nextY);
+                if (document.getElementById('cfgLogoOffsetXVal')) document.getElementById('cfgLogoOffsetXVal').textContent = `${nextX}px`;
+                if (document.getElementById('cfgLogoOffsetYVal')) document.getElementById('cfgLogoOffsetYVal').textContent = `${nextY}px`;
+                box.querySelectorAll('.report-header-logo-draggable').forEach(node => {
+                    node.style.transform = `translate(${nextX}px, ${nextY}px)`;
+                });
+            };
+            const onUp = () => {
+                el.style.cursor = 'grab';
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        };
+    });
 }
 
 function saveReportConfig() {
@@ -4854,6 +4961,9 @@ function saveReportConfig() {
         logoAlignment: document.getElementById('cfgLogoAlignment').value,
         headerTextAlign: document.getElementById('cfgHeaderTextAlign').value,
         headerSpacing: document.getElementById('cfgHeaderSpacing').value,
+        logoOffsetX: parseInt(document.getElementById('cfgLogoOffsetX')?.value || '0', 10) || 0,
+        logoOffsetY: parseInt(document.getElementById('cfgLogoOffsetY')?.value || '0', 10) || 0,
+        logoSizePx: parseInt(document.getElementById('cfgLogoSizePx')?.value || '48', 10) || 48,
         notedName: document.getElementById('cfgNotedName').value.trim(),
         notedDesig: document.getElementById('cfgNotedDesig').value.trim()
     };
@@ -4926,12 +5036,20 @@ function buildReportPageHeaderHtml(cfg, startISO, endISO, overallEfficiency, res
 
     let headerContentBlock = textBlockHtml;
 
+    const logoOffsetX = Number(cfg.logoOffsetX || 0);
+    const logoOffsetY = Number(cfg.logoOffsetY || 0);
+    const logoSizePx = Math.max(24, Math.min(120, Number(cfg.logoSizePx || 48)));
+    const logoTransformStyle = `transform: translate(${logoOffsetX}px, ${logoOffsetY}px); position: relative; z-index: 2;`;
+    const logoImgStyle = `height: ${logoSizePx}px; width: auto;`;
+
     if (orderedLogos.length > 0) {
         if (logoAlignment === 'sides') {
-            const leftLogoHtml = logo1 ? `<img src="${logo1}" class="h-12 w-auto object-contain shrink-0" />` : `<div class="w-12 shrink-0"></div>`;
+            const leftLogoHtml = logo1
+                ? `<div class="report-header-logo-draggable flex items-center shrink-0" style="${logoTransformStyle}"><img src="${logo1}" style="${logoImgStyle}" class="object-contain shrink-0" /></div>`
+                : `<div class="w-12 shrink-0"></div>`;
             const rightLogos = [logo2, logo3].filter(Boolean);
             const rightLogosHtml = rightLogos.length > 0
-                ? `<div class="flex items-center gap-2 shrink-0">${rightLogos.map(u => `<img src="${u}" class="h-12 w-auto object-contain" />`).join('')}</div>`
+                ? `<div class="report-header-logo-draggable flex items-center gap-2 shrink-0" style="${logoTransformStyle}">${rightLogos.map(u => `<img src="${u}" style="${logoImgStyle}" class="object-contain" />`).join('')}</div>`
                 : `<div class="w-12 shrink-0"></div>`;
             headerContentBlock = `
                 <div class="flex items-center justify-between gap-4 mb-1">
@@ -4944,13 +5062,13 @@ function buildReportPageHeaderHtml(cfg, startISO, endISO, overallEfficiency, res
             headerContentBlock = `
                 <div class="flex items-center justify-between gap-4 mb-1">
                     ${textBlockHtml}
-                    <div class="flex items-center gap-2 shrink-0">${orderedLogos.map(url => `<img src="${url}" class="h-12 w-auto object-contain" />`).join('')}</div>
+                    <div class="report-header-logo-draggable flex items-center gap-2 shrink-0" style="${logoTransformStyle}">${orderedLogos.map(url => `<img src="${url}" style="${logoImgStyle}" class="object-contain" />`).join('')}</div>
                 </div>
             `;
         } else {
             headerContentBlock = `
                 <div class="flex items-center justify-start gap-4 mb-1">
-                    <div class="flex items-center gap-2 shrink-0">${orderedLogos.map(url => `<img src="${url}" class="h-12 w-auto object-contain" />`).join('')}</div>
+                    <div class="report-header-logo-draggable flex items-center gap-2 shrink-0" style="${logoTransformStyle}">${orderedLogos.map(url => `<img src="${url}" style="${logoImgStyle}" class="object-contain" />`).join('')}</div>
                     ${textBlockHtml}
                 </div>
             `;
