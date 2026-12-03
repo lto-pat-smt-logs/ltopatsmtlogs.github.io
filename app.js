@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v59";
+const APP_BUILD_VERSION = "20261203v60";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -7,6 +7,8 @@ const LAST_WORKING_ADD_ACTION_KEY = "LTO_WORKING_ADD_ACTION_V1";
 const LAST_WORKING_UPDATE_ACTION_KEY = "LTO_WORKING_UPDATE_ACTION_V1";
 const LAST_WORKING_SAVE_SETTINGS_ACTION_KEY = "LTO_WORKING_SAVE_SETTINGS_ACTION_V1";
 const LAST_WORKING_GET_SETTINGS_ACTION_KEY = "LTO_WORKING_GET_SETTINGS_ACTION_V1";
+const LAST_CLOUD_SETTINGS_TS_KEY = "LTO_LAST_CLOUD_SETTINGS_TS_V1";
+const LAST_DEPLOYED_SCRIPT_URL_KEY = "LTO_DEPLOYED_SCRIPT_URL_V1";
 const PENDING_SYNC_QUEUE_KEY = "LTO_PENDING_SYNC_QUEUE_V1";
 const PENDING_SETTINGS_SYNC_KEY = "LTO_PENDING_SETTINGS_SYNC_KEY";
 
@@ -2675,17 +2677,20 @@ async function syncSharedCloudSettingsQuietly() {
             const cloudSettings = parseCloudSettingsResponse(parsedJson);
             if (cloudSettings) {
                 localStorage.setItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY, act);
-                const localUpdatedAt = Number(AppState.settings?._settingsUpdatedAt || 0);
+                const lastSeenCloudTs = Number(localStorage.getItem(LAST_CLOUD_SETTINGS_TS_KEY) || 0);
                 const cloudUpdatedAt = Number(cloudSettings?._settingsUpdatedAt || 0);
                 const prevSheet = getActiveLogsWorksheetName();
                 const cloudSheetVal = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
                 const hasSharedLogsTabUpdate = !!(cloudSheetVal && cloudSheetVal !== prevSheet);
-                if (hasSharedLogsTabUpdate || cloudUpdatedAt >= localUpdatedAt || localUpdatedAt === 0 || cloudUpdatedAt === 0) {
+                if (hasSharedLogsTabUpdate || cloudUpdatedAt !== lastSeenCloudTs || cloudUpdatedAt === 0) {
                     AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
                     if (cloudSheetVal) {
                         AppState.settings.integrations.logsWorksheetName = cloudSheetVal;
                     }
-                    if (cloudUpdatedAt > 0) AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
+                    if (cloudUpdatedAt > 0) {
+                        AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
+                        localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudUpdatedAt));
+                    }
                     persistLocalSettingsCache();
                     applySystemBranding();
                     applyThemeMode(getCurrentColorMode());
@@ -2731,7 +2736,7 @@ async function pollRealtimeUpdates() {
     isPollingRealtime = true;
     realtimePollCycleCount++;
     try {
-        const shouldCheckSettings = (realtimePollCycleCount % 5 === 1);
+        const shouldCheckSettings = (realtimePollCycleCount % 3 === 1);
         const logsPromise = fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 10000);
         const settingsPromise = shouldCheckSettings ? syncSharedCloudSettingsQuietly() : Promise.resolve(false);
         const usersPromise = shouldCheckSettings ? fetchUsersFromCloud().then(() => checkScheduledPortalAssignment()) : Promise.resolve();
@@ -2996,12 +3001,27 @@ async function initSystem() {
         }
     })();
 
+    // Auto-migrate stale cached Apps Script URL when a new default deployment is shipped
+    try {
+        const lastDeployedUrl = localStorage.getItem(LAST_DEPLOYED_SCRIPT_URL_KEY);
+        if (lastDeployedUrl !== APPS_SCRIPT_URL) {
+            if (AppState.settings?.integrations) AppState.settings.integrations.appsScriptUrl = APPS_SCRIPT_URL;
+            localStorage.setItem(LAST_DEPLOYED_SCRIPT_URL_KEY, APPS_SCRIPT_URL);
+            persistLocalSettingsCache();
+        }
+    } catch (e) {}
+
     checkAndApplyRemoteBuildUpdate();
+    setInterval(checkAndApplyRemoteBuildUpdate, 45000);
     const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
     setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner();
     updateFollowupsBadgeAndView(); }, TIMER_24H_CHECK_INTERVAL_MS);
-    window.addEventListener('focus', () => { pollRealtimeUpdates(); });
+    window.addEventListener('focus', () => {
+        checkAndApplyRemoteBuildUpdate();
+        realtimePollCycleCount = 0;
+        pollRealtimeUpdates();
+    });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) pollRealtimeUpdates();
     });
@@ -3346,18 +3366,19 @@ async function fetchSettingsFromCloud(options = {}) {
     }
 
     if (cloudSettings) {
-        const localUpdatedAt = Number(AppState.settings?._settingsUpdatedAt || 0);
+        const lastSeenCloudTs = Number(localStorage.getItem(LAST_CLOUD_SETTINGS_TS_KEY) || 0);
         const cloudUpdatedAt = Number(cloudSettings?._settingsUpdatedAt || 0);
         const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
         const localLogsTab = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
         const hasSharedLogsTabUpdate = !!(cloudLogsTab && cloudLogsTab !== localLogsTab);
-        if (!hasPendingSettingsSync() && (isManualCloudSyncing || hasSharedLogsTabUpdate || cloudUpdatedAt >= localUpdatedAt || localUpdatedAt === 0 || cloudUpdatedAt === 0)) {
+        if (!hasPendingSettingsSync() && (isManualCloudSyncing || hasSharedLogsTabUpdate || cloudUpdatedAt !== lastSeenCloudTs || cloudUpdatedAt === 0)) {
             AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
             if (cloudLogsTab) {
                 AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
             }
             if (cloudUpdatedAt > 0) {
                 AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
+                localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudUpdatedAt));
             }
             persistLocalSettingsCache();
         }
