@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v57";
+const APP_BUILD_VERSION = "20261203v59";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2687,6 +2687,13 @@ async function syncSharedCloudSettingsQuietly() {
                     }
                     if (cloudUpdatedAt > 0) AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
                     persistLocalSettingsCache();
+                    applySystemBranding();
+                    applyThemeMode(getCurrentColorMode());
+                    populateDropdowns();
+                    populateReportFilterDropdowns();
+                    if (document.getElementById("viewSettings")?.style.display !== "none" && !settingsHasUnsavedChanges) {
+                        populateEnhancedSettingsUI();
+                    }
                     checkIncomingNotificationsPopup();
                     renderPendingEditApprovalsPanel();
                     renderTable();
@@ -3344,7 +3351,7 @@ async function fetchSettingsFromCloud(options = {}) {
         const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
         const localLogsTab = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
         const hasSharedLogsTabUpdate = !!(cloudLogsTab && cloudLogsTab !== localLogsTab);
-        if (!hasPendingSettingsSync() && (hasSharedLogsTabUpdate || cloudUpdatedAt >= localUpdatedAt || localUpdatedAt === 0 || cloudUpdatedAt === 0)) {
+        if (!hasPendingSettingsSync() && (isManualCloudSyncing || hasSharedLogsTabUpdate || cloudUpdatedAt >= localUpdatedAt || localUpdatedAt === 0 || cloudUpdatedAt === 0)) {
             AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
             if (cloudLogsTab) {
                 AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
@@ -3362,12 +3369,19 @@ async function fetchSettingsFromCloud(options = {}) {
     mergePortalSchedulesIntoUsers();
     checkScheduledPortalAssignment();
     if (!options.skipRender) {
+        applySystemBranding();
+        applyThemeMode(getCurrentColorMode());
+        populateDropdowns();
+        populateReportFilterDropdowns();
         loadReportConfigToUI();
         renderTemplateEditorUI();
         renderUsersTable();
         checkIncomingNotificationsPopup();
         renderNotificationBellUI();
         updateUIPrivileges();
+        if (document.getElementById("viewSettings")?.style.display !== "none" && !settingsHasUnsavedChanges) {
+            populateEnhancedSettingsUI();
+        }
     }
 }
 

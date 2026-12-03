@@ -378,3 +378,11 @@ body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerMessage {
 }
 
 
+
+.report-group-table-card .report-summary-table th,
+.report-group-table-card .report-summary-table td {
+    font-size: 13px !important;
+    line-height: 1.35 !important;
+    vertical-align: middle !important;
+    padding: 5px 10px !important;
+}
