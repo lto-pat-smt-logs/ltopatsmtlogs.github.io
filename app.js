@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261202v39";
+const APP_BUILD_VERSION = "20261203v41";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -63,7 +63,7 @@ const DEFAULT_REPORT_COLUMNS = {
     colRegPending: "PENDING",
 
     hdrCoEndorsed: "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE",
-    colCoOffice: "Office"
+    colCoOffice: "CO OFFICE"
 };
 
 const STANDARD_ENDORSEMENT_TEMPLATE_FIELDS = {
@@ -209,7 +209,7 @@ let AppState = {
             notedDesig: "Head, LTO COMMS/CPAO"
         },
         preferences: {
-            systemName: "PAT/SMT Logs System",
+            systemName: "LTO Konek",
             systemSubtitle: "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal",
             colorMode: "dark",
             accentTheme: "sky",
@@ -259,7 +259,8 @@ function getCurrentColorMode() {
 
 function applySystemBranding() {
     const pref = AppState.settings?.preferences || {};
-    const sysName = String(pref.systemName || "PAT/SMT Logs System").trim() || "PAT/SMT Logs System";
+    let sysName = String(pref.systemName || "LTO Konek").trim() || "LTO Konek";
+    if (sysName === "PAT/SMT Logs System") sysName = "LTO Konek";
     const sysSubtitle = String(pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal").trim();
     const titleEl = document.getElementById("headerSystemTitle");
     const subEl = document.getElementById("headerSystemSubtitle");
@@ -411,7 +412,7 @@ function getDefaultSettingsObject() {
             notedDesig: "Head, LTO COMMS/CPAO"
         },
         preferences: {
-            systemName: "PAT/SMT Logs System",
+            systemName: "LTO Konek",
             systemSubtitle: "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal",
             colorMode: "dark",
             accentTheme: "sky",
@@ -448,9 +449,6 @@ function getReportColumnsConfig() {
     };
     if (!merged.hdrCoEndorsed || merged.hdrCoEndorsed === "TOTAL CONCERNS ENDORSED TO CO OFFICES") {
         merged.hdrCoEndorsed = "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE";
-    }
-    if (!merged.colCoOffice || merged.colCoOffice === "CO OFFICE") {
-        merged.colCoOffice = "Office";
     }
     return merged;
 }
@@ -1051,352 +1049,12 @@ function getCssPageSizeRule(paperKey) {
     }
 }
 
-const gsPrintSettings = {
-    top: 0.40,
-    bottom: 0.40,
-    left: 0.40,
-    right: 0.40,
-    orientation: 'portrait',
-    scale: 'fit_width',
-    previewZoom: 0.92,
-    activePageIdx: 0,
-    showAllPages: false,
-    pageConfigs: []
-};
-
-function getGsReportPages() {
-    const printArea = document.getElementById('endorseLetterPrintArea');
-    if (!printArea) return [];
-    const pages = [];
-    const a4 = printArea.querySelector('.report-a4-page');
-    if (a4) {
-        Array.from(a4.children).forEach(el => {
-            if (el.classList.contains('report-first-page') || el.classList.contains('report-chart-card') || el.classList.contains('report-signatories-block')) {
-                pages.push(el);
-            }
-        });
-    }
-    printArea.querySelectorAll('.report-landscape-page').forEach(el => {
-        pages.push(el);
-    });
-    return pages;
-}
-
-function getGsPageLabel(el, idx) {
-    if (!el) return `Page ${idx + 1}`;
-    if (el.classList.contains('report-first-page')) return `Page ${idx + 1}: Executive Summary`;
-    if (el.classList.contains('report-signatories-block')) return `Page ${idx + 1}: Signatories Block`;
-    const h = el.querySelector('.report-chart-title, h4');
-    const title = h ? h.textContent.trim().replace(/\s+/g, ' ') : `Section ${idx + 1}`;
-    return `Page ${idx + 1}: ${title.slice(0, 38)}`;
-}
-
-function ensureGsPageConfigs() {
-    const pages = getGsReportPages();
-    pages.forEach((el, idx) => {
-        const defaultOrient = el.classList.contains('report-landscape-page') ? 'landscape' : 'portrait';
-        if (!gsPrintSettings.pageConfigs[idx]) {
-            gsPrintSettings.pageConfigs[idx] = {
-                top: 0.40,
-                bottom: 0.40,
-                left: 0.40,
-                right: 0.40,
-                orientation: defaultOrient,
-                scale: 'fit_width'
-            };
-        }
-        el.dataset.gsPageIdx = String(idx);
-        el.style.page = `gsPage_${idx}`;
-    });
-    if (gsPrintSettings.activePageIdx >= pages.length) {
-        gsPrintSettings.activePageIdx = Math.max(0, pages.length - 1);
-    }
-    return pages;
-}
-
-function getActivePageConfig() {
-    ensureGsPageConfigs();
-    return gsPrintSettings.pageConfigs[gsPrintSettings.activePageIdx] || gsPrintSettings;
-}
-
-function renderGsPageSelector() {
-    const sel = document.getElementById('gsPageSelector');
-    const pages = ensureGsPageConfigs();
-    if (!sel) return;
-    sel.innerHTML = pages.map((el, i) => `<option value="${i}">${escapeHtml(getGsPageLabel(el, i))}</option>`).join('');
-    sel.value = String(gsPrintSettings.activePageIdx);
-}
-
-function applyGsPagePreviewVisibility() {
-    const pages = ensureGsPageConfigs();
-    const showAll = !!gsPrintSettings.showAllPages;
-    const activeIdx = gsPrintSettings.activePageIdx;
-    const toggleBtn = document.getElementById('gsBtnToggleAllPages');
-    if (toggleBtn) toggleBtn.textContent = showAll ? 'Single Page' : 'All Pages';
-
-    pages.forEach((el, idx) => {
-        if (showAll || idx === activeIdx) {
-            el.style.display = '';
-        } else {
-            el.style.display = 'none';
-        }
-    });
-
-    const paper = getSelectedReportPaperSize();
-    const dims = {
-        letter: { w: 8.5, h: 11 },
-        long: { w: 8.5, h: 13 },
-        legal: { w: 8.5, h: 14 },
-        a4: { w: 8.27, h: 11.69 },
-        a3: { w: 11.69, h: 16.54 }
-    }[paper] || { w: 8.5, h: 11 };
-
-    const cfg = getActivePageConfig();
-    const isLand = cfg.orientation === 'landscape';
-    const wIn = isLand ? dims.h : dims.w;
-    const hIn = isLand ? dims.w : dims.h;
-    const frame = document.getElementById('gsPrintPaperFrame');
-    if (frame && !showAll) {
-        frame.style.width = `${wIn}in`;
-        frame.style.minHeight = `${hIn}in`;
-    } else if (frame) {
-        frame.style.width = '';
-        frame.style.minHeight = '';
-    }
-}
-
-function stepGsPrintPage(delta) {
-    const pages = ensureGsPageConfigs();
-    if (!pages.length) return;
-    gsPrintSettings.activePageIdx = Math.max(0, Math.min(pages.length - 1, gsPrintSettings.activePageIdx + delta));
-    selectGsPrintPage(gsPrintSettings.activePageIdx);
-}
-
-function selectGsPrintPage(idxStr) {
-    const pages = ensureGsPageConfigs();
-    const idx = parseInt(idxStr, 10);
-    if (isNaN(idx) || idx < 0 || idx >= pages.length) return;
-    gsPrintSettings.activePageIdx = idx;
-    const sel = document.getElementById('gsPageSelector');
-    if (sel) sel.value = String(idx);
-    syncPrintMarginInputsAndGuides();
-    applyGsPagePreviewVisibility();
-}
-
-function toggleGsShowAllPages() {
-    gsPrintSettings.showAllPages = !gsPrintSettings.showAllPages;
-    applyGsPagePreviewVisibility();
-    syncPrintMarginInputsAndGuides();
-}
-
-function clampMarginInches(val) {
-    const n = parseFloat(val);
-    if (isNaN(n)) return 0.40;
-    return Math.max(0, Math.min(3, Math.round(n * 1000) / 1000));
-}
-
-function syncPrintMarginInputsAndGuides() {
-    const pxPerIn = 96;
-    const cfg = getActivePageConfig();
-    const t = cfg.top;
-    const b = cfg.bottom;
-    const l = cfg.left;
-    const r = cfg.right;
-
-    const map = {
-        gsMarginBoxTop: t, gsSideMarginTop: t,
-        gsMarginBoxBottom: b, gsSideMarginBottom: b,
-        gsMarginBoxLeft: l, gsSideMarginLeft: l,
-        gsMarginBoxRight: r, gsSideMarginRight: r
-    };
-    Object.entries(map).forEach(([id, val]) => {
-        const el = document.getElementById(id);
-        if (el && document.activeElement !== el) el.value = val.toFixed(2);
-    });
-
-    const orientRadio = document.querySelector(`input[name="gsOrientation"][value="${cfg.orientation}"]`);
-    if (orientRadio) orientRadio.checked = true;
-    const scaleSel = document.getElementById('gsScaleSelect');
-    if (scaleSel) scaleSel.value = cfg.scale || 'fit_width';
-
-    const lineTop = document.getElementById('gsMarginLineTop');
-    const lineBottom = document.getElementById('gsMarginLineBottom');
-    const lineLeft = document.getElementById('gsMarginLineLeft');
-    const lineRight = document.getElementById('gsMarginLineRight');
-    if (lineTop) lineTop.style.top = Math.round(t * pxPerIn) + 'px';
-    if (lineBottom) lineBottom.style.bottom = Math.round(b * pxPerIn) + 'px';
-    if (lineLeft) lineLeft.style.left = Math.round(l * pxPerIn) + 'px';
-    if (lineRight) lineRight.style.right = Math.round(r * pxPerIn) + 'px';
-
-    const printArea = document.getElementById('endorseLetterPrintArea');
-    const modal = document.getElementById('endorsePreviewModal');
-    const mode = modal?.dataset?.previewSource || '';
-    if (printArea && (mode === 'report' || mode === 'master-landscape')) {
-        printArea.style.padding = `${t}in ${r}in ${b}in ${l}in`;
-    }
-}
-
-function onMarginBoxInputChange(side, rawVal) {
-    const cfg = getActivePageConfig();
-    cfg[side] = clampMarginInches(rawVal);
-    const presetSel = document.getElementById('gsMarginsPreset');
-    if (presetSel) presetSel.value = 'custom';
-    syncPrintMarginInputsAndGuides();
-    applyPrintPaperSize(getSelectedReportPaperSize());
-}
-
-function onMarginsPresetChange(preset) {
-    const cfg = getActivePageConfig();
-    if (preset === 'normal') {
-        cfg.top = cfg.bottom = cfg.left = cfg.right = 0.75;
-    } else if (preset === 'narrow') {
-        cfg.top = cfg.bottom = cfg.left = cfg.right = 0.25;
-    } else if (preset === 'wide') {
-        cfg.top = cfg.bottom = cfg.left = cfg.right = 1.00;
-    }
-    syncPrintMarginInputsAndGuides();
-    applyPrintPaperSize(getSelectedReportPaperSize());
-}
-
-function applyCurrentPageMarginsToAll() {
-    const cfg = getActivePageConfig();
-    ensureGsPageConfigs();
-    gsPrintSettings.pageConfigs.forEach(pCfg => {
-        pCfg.top = cfg.top;
-        pCfg.bottom = cfg.bottom;
-        pCfg.left = cfg.left;
-        pCfg.right = cfg.right;
-        pCfg.scale = cfg.scale;
-    });
-    applyPrintPaperSize(getSelectedReportPaperSize());
-    showToast("Applied this page's margins & scale to all report pages.");
-}
-
-function resetPrintMarginsToDefault() {
-    const cfg = getActivePageConfig();
-    cfg.top = cfg.bottom = cfg.left = cfg.right = 0.40;
-    const presetSel = document.getElementById('gsMarginsPreset');
-    if (presetSel) presetSel.value = 'custom';
-    syncPrintMarginInputsAndGuides();
-    applyPrintPaperSize(getSelectedReportPaperSize());
-}
-
-function onSidebarPaperChange(paperVal) {
-    applyPrintPaperSize(paperVal);
-}
-
-function onPrintSettingsControlChange() {
-    const prevSel = document.getElementById('previewPaperSize');
-    const sideSel = document.getElementById('gsSidebarPaperSize');
-    const paperVal = (prevSel && prevSel.value) || (sideSel && sideSel.value) || 'letter';
-    const cfg = getActivePageConfig();
-    const orientRadio = document.querySelector('input[name="gsOrientation"]:checked');
-    if (orientRadio) cfg.orientation = orientRadio.value;
-    const scaleSel = document.getElementById('gsScaleSelect');
-    if (scaleSel) cfg.scale = scaleSel.value;
-    applyGsPagePreviewVisibility();
-    applyPrintPaperSize(paperVal);
-}
-
-function adjustPrintPreviewZoom(delta) {
-    gsPrintSettings.previewZoom = Math.max(0.5, Math.min(1.5, Math.round((gsPrintSettings.previewZoom + delta) * 100) / 100));
-    const zoomBox = document.getElementById('gsPrintZoomContainer');
-    if (zoomBox) zoomBox.style.transform = `scale(${gsPrintSettings.previewZoom})`;
-}
-
-function initDraggablePrintMarginLines() {
-    if (window.__gsMarginDragBound) return;
-    window.__gsMarginDragBound = true;
-    const pxPerIn = 96;
-
-    ['gsMarginLineTop', 'gsMarginLineBottom', 'gsMarginLineLeft', 'gsMarginLineRight'].forEach(id => {
-        const lineEl = document.getElementById(id);
-        if (!lineEl) return;
-        lineEl.addEventListener('pointerdown', (ev) => {
-            if (ev.target && ev.target.tagName === 'INPUT') return;
-            ev.preventDefault();
-            const side = lineEl.dataset.side;
-            const startX = ev.clientX;
-            const startY = ev.clientY;
-            const cfg = getActivePageConfig();
-            const initVal = cfg[side];
-            const zoom = gsPrintSettings.previewZoom || 1;
-            const presetSel = document.getElementById('gsMarginsPreset');
-            if (presetSel) presetSel.value = 'custom';
-
-            const onMove = (mEv) => {
-                let deltaPx = 0;
-                if (side === 'top') deltaPx = (mEv.clientY - startY) / zoom;
-                else if (side === 'bottom') deltaPx = (startY - mEv.clientY) / zoom;
-                else if (side === 'left') deltaPx = (mEv.clientX - startX) / zoom;
-                else if (side === 'right') deltaPx = (startX - mEv.clientX) / zoom;
-                cfg[side] = clampMarginInches(initVal + (deltaPx / pxPerIn));
-                syncPrintMarginInputsAndGuides();
-            };
-            const onUp = () => {
-                window.removeEventListener('pointermove', onMove);
-                window.removeEventListener('pointerup', onUp);
-                applyPrintPaperSize(getSelectedReportPaperSize());
-            };
-            window.addEventListener('pointermove', onMove);
-            window.addEventListener('pointerup', onUp);
-        });
-    });
-}
-
-function configurePrintStudioMode(mode) {
-    const isReport = (mode === 'report' || mode === 'master-landscape');
-    const sidebar = document.getElementById('gsPrintSettingsSidebar');
-    const overlay = document.getElementById('gsMarginGuidesOverlay');
-    const zoomCtrls = document.getElementById('gsPrintZoomControls');
-    const pageNav = document.getElementById('gsPageNavControls');
-    const btnSinglePrint = document.getElementById('btnPrintCurrentPageOnly');
-    const titleEl = document.getElementById('previewStudioTitle');
-    const editBtn = document.getElementById('btnToggleEditEndorseLetter');
-    const zoomBox = document.getElementById('gsPrintZoomContainer');
-    const printArea = document.getElementById('endorseLetterPrintArea');
-
-    if (sidebar) sidebar.classList.toggle('hidden', !isReport);
-    if (overlay) overlay.classList.toggle('hidden', !isReport);
-    if (zoomCtrls) {
-        zoomCtrls.classList.toggle('hidden', !isReport);
-        zoomCtrls.classList.toggle('flex', isReport);
-    }
-    if (pageNav) {
-        pageNav.classList.toggle('hidden', !isReport);
-        pageNav.classList.toggle('flex', isReport);
-    }
-    if (btnSinglePrint) btnSinglePrint.classList.toggle('hidden', !isReport);
-    if (titleEl) titleEl.textContent = isReport ? 'Print settings' : 'Endorsement Letter Preview';
-    if (editBtn) editBtn.style.display = isReport ? 'none' : 'inline-flex';
-
-    if (isReport) {
-        gsPrintSettings.pageConfigs = [];
-        gsPrintSettings.activePageIdx = 0;
-        gsPrintSettings.showAllPages = false;
-        ensureGsPageConfigs();
-        renderGsPageSelector();
-        initDraggablePrintMarginLines();
-        applyGsPagePreviewVisibility();
-        syncPrintMarginInputsAndGuides();
-        applyPrintPaperSize(getSelectedReportPaperSize());
-        if (zoomBox) zoomBox.style.transform = `scale(${gsPrintSettings.previewZoom})`;
-    } else {
-        const frame = document.getElementById('gsPrintPaperFrame');
-        if (frame) { frame.style.width = ''; frame.style.minHeight = ''; }
-        if (printArea) printArea.style.padding = '';
-        if (zoomBox) zoomBox.style.transform = '';
-    }
-}
-
 function applyPrintPaperSize(paperKey) {
     const normalized = String(paperKey || getSelectedReportPaperSize()).toLowerCase().trim();
     const repSel = document.getElementById("repPaperSize");
     const prevSel = document.getElementById("previewPaperSize");
-    const sideSel = document.getElementById("gsSidebarPaperSize");
     if (repSel && repSel.value !== normalized) repSel.value = normalized;
     if (prevSel && prevSel.value !== normalized) prevSel.value = normalized;
-    if (sideSel && sideSel.value !== normalized) sideSel.value = normalized;
 
     let styleTag = document.getElementById("dynamicPrintPageSizeStyle");
     if (!styleTag) {
@@ -1405,23 +1063,17 @@ function applyPrintPaperSize(paperKey) {
         document.head.appendChild(styleTag);
     }
 
-    const baseCss = getCssPageSizeRule(normalized).replace(/\s+(portrait|landscape)$/i, '');
-    const activeCfg = (gsPrintSettings.pageConfigs && gsPrintSettings.pageConfigs[gsPrintSettings.activePageIdx]) || gsPrintSettings;
-    const perPageRules = (gsPrintSettings.pageConfigs || []).map((cfg, idx) => `
-            @page gsPage_${idx} {
-                size: ${baseCss} ${cfg.orientation || 'portrait'};
-                margin: ${cfg.top.toFixed(2)}in ${cfg.right.toFixed(2)}in ${cfg.bottom.toFixed(2)}in ${cfg.left.toFixed(2)}in;
-            }`).join('');
+    const cssSize = getCssPageSizeRule(normalized);
     styleTag.textContent = `
         @media print {
             @page {
-                size: ${baseCss} ${activeCfg.orientation || 'portrait'};
-                margin: ${activeCfg.top.toFixed(2)}in ${activeCfg.right.toFixed(2)}in ${activeCfg.bottom.toFixed(2)}in ${activeCfg.left.toFixed(2)}in;
+                size: ${cssSize};
+                margin: 10mm;
             }
             @page landscapePage {
-                size: ${baseCss} landscape;
-                margin: ${activeCfg.top.toFixed(2)}in ${activeCfg.right.toFixed(2)}in ${activeCfg.bottom.toFixed(2)}in ${activeCfg.left.toFixed(2)}in;
-            }${perPageRules}
+                size: landscape;
+                margin: 10mm;
+            }
         }
     `;
     const docEl = document.getElementById("printableReportDocument");
@@ -1446,82 +1098,9 @@ function getSmartReportRowLimits(paperKey) {
     }
 }
 
-function smartPackReportPagesForPrint(rootEl = null) {
-    const printArea = rootEl || document.getElementById("endorseLetterPrintArea");
-    if (!printArea) return;
-    const a4 = printArea.querySelector(".report-a4-page");
-    if (!a4) return;
-
-    const paper = getSelectedReportPaperSize();
-    const pxPerIn = 96;
-    const dims = {
-        letter: { w: 8.5, h: 11 },
-        long: { w: 8.5, h: 13 },
-        legal: { w: 8.5, h: 14 },
-        a4: { w: 8.27, h: 11.69 },
-        a3: { w: 11.69, h: 16.54 }
-    }[paper] || { w: 8.5, h: 11 };
-
-    const activeCfg = (gsPrintSettings.pageConfigs && gsPrintSettings.pageConfigs[0]) || gsPrintSettings;
-    const maxPortraitH = Math.max(480, (dims.h - activeCfg.top - activeCfg.bottom - 0.25) * pxPerIn);
-    const blocks = Array.from(a4.children).filter(el =>
-        el.classList.contains("report-first-page") ||
-        el.classList.contains("report-chart-card") ||
-        el.classList.contains("report-signatories-block")
-    );
-    if (!blocks.length) return;
-
-    let currentUsedH = 0;
-    blocks.forEach((el, i) => {
-        if (el.style.display === "none") return;
-        el.style.zoom = "";
-        let h = el.offsetHeight || el.scrollHeight || 0;
-
-        if (i === 0 && el.classList.contains("report-first-page")) {
-            el.classList.remove("report-page-break");
-            if (h > maxPortraitH) {
-                const s = Math.max(0.74, maxPortraitH / h);
-                el.style.zoom = s.toFixed(3);
-                h = h * s;
-            }
-            currentUsedH = h;
-            return;
-        }
-
-        // First block after Page 1 starts on Page 2 cleanly
-        if (i === 1) {
-            el.classList.add("report-page-break");
-            if (h > maxPortraitH) {
-                const s = Math.max(0.75, maxPortraitH / h);
-                el.style.zoom = s.toFixed(3);
-                h = h * s;
-            }
-            currentUsedH = h;
-            return;
-        }
-
-        const gapPx = 12;
-        if (currentUsedH + gapPx + h <= maxPortraitH) {
-            // Fits on the current page without cutting off!
-            el.classList.remove("report-page-break");
-            currentUsedH += gapPx + h;
-        } else {
-            // Would cut off -> move cleanly to next page
-            el.classList.add("report-page-break");
-            if (h > maxPortraitH) {
-                const s = Math.max(0.75, maxPortraitH / h);
-                el.style.zoom = s.toFixed(3);
-                h = h * s;
-            }
-            currentUsedH = h;
-        }
-    });
-}
-
 function autoFitReportPagesForPrint() {
     const printArea = document.getElementById("endorseLetterPrintArea");
     if (!printArea) return [];
-    smartPackReportPagesForPrint(printArea);
     const paper = getSelectedReportPaperSize();
     const pxPerIn = 96;
     const dims = {
@@ -1532,153 +1111,31 @@ function autoFitReportPagesForPrint() {
         a3: { w: 11.69, h: 16.54 }
     }[paper] || { w: 8.5, h: 11 };
 
-    const pages = ensureGsPageConfigs();
+    const maxPortraitH = (dims.h - 1.1) * pxPerIn;
+    const maxLandscapeH = (dims.w - 1.1) * pxPerIn;
     const adjusted = [];
 
-    pages.forEach((el, idx) => {
-        if (el.style.display === 'none') return;
-        const cfg = gsPrintSettings.pageConfigs[idx] || gsPrintSettings;
-        const scaleMode = cfg.scale || 'fit_width';
-        if (!el.classList.contains('report-landscape-page') && el.style.zoom) {
-            adjusted.push(el);
-            return;
-        }
+    printArea.querySelectorAll(".report-landscape-page").forEach(el => {
         el.style.zoom = "";
-        if (scaleMode === 'normal') return;
-
-        const isLand = cfg.orientation === 'landscape';
-        const pageWIn = isLand ? dims.h : dims.w;
-        const pageHIn = isLand ? dims.w : dims.h;
-        const maxH = Math.max(320, (pageHIn - cfg.top - cfg.bottom - 0.20) * pxPerIn);
-        const maxW = Math.max(320, (pageWIn - cfg.left - cfg.right - 0.15) * pxPerIn);
-
-        const tbl = el.querySelector("table");
         const h = el.scrollHeight;
-        const w = tbl ? Math.max(el.scrollWidth, tbl.scrollWidth) : el.scrollWidth;
-        const sH = (scaleMode === 'fit_height' || scaleMode === 'fit_page' || h > maxH) ? (maxH / h) : 1;
-        const sW = (scaleMode === 'fit_width' || scaleMode === 'fit_page' || w > maxW) ? (maxW / w) : 1;
-        const finalS = Math.min(1, sH, sW);
-        if (finalS < 0.99) {
-            el.style.zoom = Math.max(0.60, finalS).toFixed(3);
+        if (h > maxLandscapeH) {
+            const scale = Math.max(0.72, Math.min(0.98, maxLandscapeH / h));
+            el.style.zoom = scale.toFixed(3);
+            adjusted.push(el);
+        }
+    });
+
+    printArea.querySelectorAll(".report-chart-card.report-page-break, .report-signatories-block").forEach(el => {
+        el.style.zoom = "";
+        const h = el.scrollHeight;
+        if (h > maxPortraitH) {
+            const scale = Math.max(0.74, Math.min(0.98, maxPortraitH / h));
+            el.style.zoom = scale.toFixed(3);
             adjusted.push(el);
         }
     });
 
     return adjusted;
-}
-
-async function copyReportSectionAsImage(btnEl, fileLabel = "LTO_Report_Page") {
-    const targetEl = btnEl ? btnEl.closest('.report-first-page, .report-landscape-page, .report-chart-card, .report-signatories-block') : null;
-    if (!targetEl) return;
-    if (typeof html2canvas !== 'function') {
-        showSystemAlert("Export Unavailable", "Image capture library is still loading. Please check internet connection and try again.", "⚠️");
-        return;
-    }
-
-    const origText = btnEl.innerHTML;
-    btnEl.disabled = true;
-    btnEl.innerHTML = '⏳ Copying...';
-
-    const hiddenControls = [];
-    const prevBg = targetEl.style.backgroundColor;
-    const prevPad = targetEl.style.padding;
-    try {
-        targetEl.querySelectorAll('.no-print').forEach(el => {
-            hiddenControls.push({ el, disp: el.style.display });
-            el.style.display = 'none';
-        });
-        const overflowRestores = [];
-        targetEl.querySelectorAll('.overflow-x-auto').forEach(el => {
-            overflowRestores.push({ el, ov: el.style.overflow, ovx: el.style.overflowX });
-            el.style.overflow = 'visible';
-            el.style.overflowX = 'visible';
-        });
-        const prevW = targetEl.style.width;
-        const prevMaxW = targetEl.style.maxWidth;
-        if (targetEl.classList.contains('report-landscape-page')) {
-            const innerTbl = targetEl.querySelector('table');
-            const neededW = innerTbl ? Math.max(targetEl.offsetWidth, innerTbl.scrollWidth + 44) : targetEl.scrollWidth;
-            targetEl.style.maxWidth = 'none';
-            targetEl.style.width = neededW + 'px';
-        }
-        if (!targetEl.style.backgroundColor) targetEl.style.backgroundColor = '#ffffff';
-        if (targetEl.classList.contains('report-first-page') || targetEl.classList.contains('report-signatories-block')) {
-            if (!targetEl.style.padding) targetEl.style.padding = '14px';
-        }
-
-        let canvas;
-        try {
-            canvas = await html2canvas(targetEl, {
-                scale: 3,
-                backgroundColor: '#ffffff',
-                useCORS: true,
-                logging: false,
-                windowWidth: Math.max(document.documentElement.clientWidth, targetEl.scrollWidth + 80)
-            });
-        } finally {
-            overflowRestores.forEach(({ el, ov, ovx }) => { el.style.overflow = ov; el.style.overflowX = ovx; });
-            targetEl.style.width = prevW;
-            targetEl.style.maxWidth = prevMaxW;
-        }
-
-        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-        if (!blob) throw new Error("Failed to create PNG image.");
-
-        let copiedToClipboard = false;
-        if (navigator.clipboard && typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
-            try {
-                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-                copiedToClipboard = true;
-            } catch (clipErr) {
-                copiedToClipboard = false;
-            }
-        }
-
-        if (copiedToClipboard) {
-            showToast("📷 Sharp PNG image copied! Paste directly in Word (Ctrl+V).");
-        } else {
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${fileLabel.replace(/[^A-Za-z0-9_-]+/g, '_')}_${getTodayISO()}.png`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            showToast("📥 Downloaded sharp 3x PNG image (ready to insert in Word).");
-        }
-    } catch (err) {
-        console.warn("Copy image failed:", err);
-        showToast("⚠️ Could not capture section image.");
-    } finally {
-        hiddenControls.forEach(({ el, disp }) => { el.style.display = disp; });
-        targetEl.style.backgroundColor = prevBg;
-        targetEl.style.padding = prevPad;
-        btnEl.disabled = false;
-        btnEl.innerHTML = origText;
-    }
-}
-
-if (typeof window !== 'undefined' && !window.__ltoBeforePrintBound) {
-    window.__ltoBeforePrintBound = true;
-    let __beforePrintFitted = [];
-    window.addEventListener('beforeprint', () => {
-        const modal = document.getElementById('endorsePreviewModal');
-        const repView = document.getElementById('viewReports');
-        if ((!modal || modal.style.display !== 'flex') && repView && repView.style.display !== 'none') {
-            printReportDocument();
-            document.body.classList.add('printing-report');
-        }
-        const activeModal = document.getElementById('endorsePreviewModal');
-        const mode = activeModal?.dataset?.previewSource || '';
-        if (activeModal && activeModal.style.display === 'flex' && (mode === 'report' || mode === 'master-landscape')) {
-            __beforePrintFitted = autoFitReportPagesForPrint();
-        }
-    });
-    window.addEventListener('afterprint', () => {
-        __beforePrintFitted.forEach(el => { el.style.zoom = ''; });
-        __beforePrintFitted = [];
-    });
 }
 
 function printReportDocument() {
@@ -1706,7 +1163,6 @@ function printReportDocument() {
     setEndorsementEditState(false);
     if (previewModal) {
         previewModal.dataset.previewSource = "report";
-        configurePrintStudioMode("report");
         previewModal.style.display = "flex";
     }
 }
@@ -1738,7 +1194,6 @@ function printMasterListLandscape() {
     setEndorsementEditState(false);
     if (previewModal) {
         previewModal.dataset.previewSource = "master-landscape";
-        configurePrintStudioMode("master-landscape");
         previewModal.style.display = "flex";
     }
 }
@@ -6465,9 +5920,7 @@ function generateReport() {
             <div class="report-chart-card report-page-break space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                     <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Concern Categories by Group (${escapeHtml(filterGroup || 'All Groups')})${escapeHtml(pageSuffix)}</h4>
-                    <div class="flex items-center gap-2 no-print">
-                        <button type="button" onclick="copyReportSectionAsImage(this, 'Concern_Categories_Group')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-                        ${chunkIdx === 0 ? `
+                    ${chunkIdx === 0 ? `
                     <div class="flex items-center gap-1.5 no-print">
                         <label for="repCardCategoryGroupSelect" class="text-[10px] font-bold uppercase text-slate-500">Group:</label>
                         <select id="repCardCategoryGroupSelect" onchange="document.getElementById('repFilterCategoryGroup').value=this.value; generateReport();" class="bg-slate-100 border border-slate-300 rounded px-2 py-1 text-[11px] font-bold text-slate-800">
@@ -6475,7 +5928,6 @@ function generateReport() {
                             ${CATEGORY_GROUPS.map(g => `<option value="${escapeHtml(g)}" ${filterGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
                         </select>
                     </div>` : ''}
-                    </div>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="report-summary-table">
@@ -6578,10 +6030,7 @@ function generateReport() {
                         <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(pageLabel)}</h4>
                         <p class="text-[10px] text-slate-600 mt-0.5">Period: <span class="font-mono font-bold">${isoToMMDDYYYY(startISO)} — ${isoToMMDDYYYY(endISO)}</span> • Concern Category &amp; Portal Tally</p>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <span class="text-[10px] font-mono font-bold uppercase text-slate-600">${escapeHtml(pageCountLabel)}</span>
-                        <button type="button" onclick="copyReportSectionAsImage(this, 'Summary_Issues_Portal_Tally')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-                    </div>
+                    <span class="text-[10px] font-mono font-bold uppercase text-slate-600">${escapeHtml(pageCountLabel)}</span>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="report-summary-table">
@@ -6781,8 +6230,6 @@ function generateReport() {
     if (!docEl) return;
 
     docEl.innerHTML = `
-        <div class="report-first-page space-y-2.5">
-        <div class="no-print flex justify-end"><button type="button" onclick="copyReportSectionAsImage(this, 'Page1_Executive_Top10')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button></div>
         ${headerHtml}
 
         <div class="report-kpi-grid grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -6804,12 +6251,9 @@ function generateReport() {
             </div>
         </div>
 
-        <!-- 1. TOP 10 CONCERN CATEGORIES (INCLUDED ON PAGE 1) -->
-        <div class="report-chart-card space-y-2.5">
-            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrTop10)}</h4>
-                <button type="button" onclick="copyReportSectionAsImage(this, 'Top_10_Concerns_Issues')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-            </div>
+        <!-- 1. TOP 10 CONCERN CATEGORIES (TALLIED BY CATEGORY & STATUS) -->
+        <div class="report-chart-card space-y-3">
+            <h4 class="report-chart-title">${escapeHtml(rc.hdrTop10)}</h4>
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                 <div class="lg:col-span-6 overflow-x-auto">
                     <table class="report-summary-table">
@@ -6833,17 +6277,12 @@ function generateReport() {
             </div>
         </div>
 
-        </div>
-
-        <!-- 2. CONCERN CATEGORIES BY GROUP (SMART PAGINATED) -->
+        <!-- 2. CONCERN CATEGORIES BY GROUP (PAGINATED PER PAGE) -->
         ${groupCardsHtml}
 
         <!-- 3. PORTAL STATUS SUMMARY -->
         <div class="report-chart-card report-page-break space-y-2">
-            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrPortalStatus)}</h4>
-                <button type="button" onclick="copyReportSectionAsImage(this, 'Portal_Status_Summary')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-            </div>
+            <h4 class="report-chart-title">${escapeHtml(rc.hdrPortalStatus)}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
@@ -6861,20 +6300,14 @@ function generateReport() {
         </div>
 
         <!-- 3B. PORTAL DISTRIBUTION (PIE & BAR CHARTS) -->
-        <div class="report-chart-card report-page-break space-y-2">
-            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Portal Distribution (Pie &amp; Bar Charts)</h4>
-                <button type="button" onclick="copyReportSectionAsImage(this, 'Portal_Distribution_Charts')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-            </div>
+        <div class="report-chart-card space-y-2">
+            <h4 class="report-chart-title">Portal Distribution (Pie &amp; Bar Charts)</h4>
             ${portalChartsHtml}
         </div>
 
         <!-- 4. REGIONAL BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
         <div class="report-chart-card report-page-break space-y-2">
-            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrRegionalEndorsed)}</h4>
-                <button type="button" onclick="copyReportSectionAsImage(this, 'Endorsed_Regional_Offices')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-            </div>
+            <h4 class="report-chart-title">${escapeHtml(rc.hdrRegionalEndorsed)}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
@@ -6892,16 +6325,13 @@ function generateReport() {
         </div>
 
         <!-- 4B. CO OFFICES BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
-        <div class="report-chart-card report-page-break space-y-2">
-            <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE")}</h4>
-                <button type="button" onclick="copyReportSectionAsImage(this, 'Endorsed_Central_Office')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button>
-            </div>
+        <div class="report-chart-card space-y-2">
+            <h4 class="report-chart-title">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE")}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
                         <tr>
-                            <th>${escapeHtml(rc.colCoOffice || "Office")}</th>
+                            <th>${escapeHtml(rc.colCoOffice || "CO OFFICE")}</th>
                             <th class="text-center">ENDORSED</th>
                             <th class="text-center">PENDING</th>
                             <th class="text-center">RESOLVED</th>
@@ -6918,7 +6348,6 @@ function generateReport() {
 
         <!-- 6. SIGNATORIES BLOCK AT THE END -->
         <div class="report-signatories-block pt-6 mt-4 border-t border-slate-200">
-            <div class="no-print flex justify-end mb-2"><button type="button" onclick="copyReportSectionAsImage(this, 'Signatories_Block')" class="no-print px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-extrabold shadow-sm cursor-pointer">📷 Copy Image</button></div>
             <div class="grid ${sigColsClass} gap-4">
                 ${signatoriesBlockHtml}
             </div>
@@ -10419,48 +9848,23 @@ function closeEndorsePreviewModal() {
     }
 }
 
-function printEndorsementLetter(singlePageOnly = false) {
+function printEndorsementLetter() {
     if (isEndorseLetterEditing) {
         setEndorsementEditState(false);
     }
     const modal = document.getElementById('endorsePreviewModal');
     const sourceMode = modal?.dataset?.previewSource || 'endorse';
-    const isRep = (sourceMode === 'report' || sourceMode === 'master-landscape');
     const printClass = sourceMode === 'report'
         ? 'printing-report'
         : (sourceMode === 'master-landscape' ? 'printing-report printing-master-landscape' : 'printing-endorse');
-    const zoomBox = document.getElementById('gsPrintZoomContainer');
-    const printArea = document.getElementById('endorseLetterPrintArea');
-    const frame = document.getElementById('gsPrintPaperFrame');
-    const prevZoomTransform = zoomBox ? zoomBox.style.transform : '';
-    const prevAreaPadding = printArea ? printArea.style.padding : '';
-    const prevFrameW = frame ? frame.style.width : '';
-    const prevFrameH = frame ? frame.style.minHeight : '';
-    if (zoomBox) zoomBox.style.transform = '';
-    if (printArea) printArea.style.padding = '';
-    if (frame) { frame.style.width = ''; frame.style.minHeight = ''; }
-
-    const pages = isRep ? ensureGsPageConfigs() : [];
-    pages.forEach((el, idx) => {
-        if (singlePageOnly) {
-            el.style.display = (idx === gsPrintSettings.activePageIdx) ? '' : 'none';
-        } else {
-            el.style.display = '';
-        }
-    });
-
     printClass.split(' ').forEach(c => document.body.classList.add(c));
     setTimeout(() => {
-        const fittedNodes = isRep ? autoFitReportPagesForPrint() : [];
+        const fittedNodes = (sourceMode === 'report' || sourceMode === 'master-landscape') ? autoFitReportPagesForPrint() : [];
         window.print();
         setTimeout(() => {
             fittedNodes.forEach(el => { el.style.zoom = ''; });
             printClass.split(' ').forEach(c => document.body.classList.remove(c));
-            if (zoomBox) zoomBox.style.transform = prevZoomTransform;
-            if (printArea) printArea.style.padding = prevAreaPadding;
-            if (frame) { frame.style.width = prevFrameW; frame.style.minHeight = prevFrameH; }
-            if (isRep) applyGsPagePreviewVisibility();
-        }, 450);
+        }, 400);
     }, 150);
 }
 
@@ -10583,7 +9987,6 @@ function generateEndorsementLetter(e) {
     document.getElementById('endorseModal').style.display = 'none';
     const previewModal = document.getElementById('endorsePreviewModal');
     previewModal.dataset.previewSource = 'endorse';
-    configurePrintStudioMode('endorse');
     previewModal.style.display = 'flex';
 }
 
