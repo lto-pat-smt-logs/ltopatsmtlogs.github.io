@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v69";
+const APP_BUILD_VERSION = "20261203v70";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -6042,7 +6042,8 @@ function buildPortalCategoryPieChartHtml(topConcernsList, totalCount) {
         };
     });
 
-    const svgPie = buildSvgPieChartMarkup(segments, sumTop10, `TOP ${items.length}`, 168);
+    const centerSub = totalCount > sumTop10 ? `TOP ${items.length} OF ${totalCount}` : `TOP ${items.length}`;
+    const svgPie = buildSvgPieChartMarkup(segments, sumTop10, centerSub, 168);
     const legendHtml = segments.map((s, idx) => `
         <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 text-[11px] leading-snug">
             <div class="flex items-center gap-2 min-w-0">
@@ -6057,7 +6058,7 @@ function buildPortalCategoryPieChartHtml(topConcernsList, totalCount) {
         <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
             <div class="md:col-span-5 flex flex-col items-center justify-center py-2">
                 ${svgPie}
-                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mt-1.5">Top ${items.length} Concerns (${sumTop10} items)</span>
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mt-1.5">Top ${items.length} Concerns (${sumTop10} of ${totalCount} total)</span>
             </div>
             <div class="md:col-span-7 space-y-0.5">
                 ${legendHtml}
@@ -6298,9 +6299,9 @@ function isTicketNumberOrId(val) {
     const clean = String(val || "").trim();
     if (!clean) return false;
     if (/^\d+$/.test(clean)) return true;
-    if (/^[A-Za-z]{1,12}\d{2,}[A-Za-z0-9]*$/i.test(clean)) return true;
-    if (/^[A-Za-z0-9]{2,12}[-_ ]?\d{2,8}(?:[-_ ]?[A-Za-z0-9]+)*$/i.test(clean)) return true;
-    if (/^(CPAO|IMKC|CDMPAO|ATS|LTO[-_ ]?MAILBOX|LTO[-_ ]?MAIL|ARTA|8888|PACE|CCB)[-_ ]/i.test(clean)) return true;
+    if (/^[A-Za-z]{1,12}\d{3,}[A-Za-z0-9]*$/i.test(clean)) return true;
+    if (/^[A-Za-z0-9]{2,12}[-_]\d{4,}(?:[-_][A-Za-z0-9]+)*$/i.test(clean)) return true;
+    if (/^(CPAO|IMKC|CDMPAO|ATS|LTO[-_ ]?MAILBOX|LTO[-_ ]?MAIL|ARTA|8888|PACE|CCB)[-_ ]?\d+/i.test(clean)) return true;
     return false;
 }
 
