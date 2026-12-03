@@ -146,8 +146,18 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         try {
             if (btnText) btnText.textContent = 'Checking settings sync...';
 
-            // 1. If local settings have pending changes, push them to cloud first
-            if (localStorage.getItem(PENDING_KEY) === '1') {
+            // 1. If local settings have pending changes, push full payload to cloud first
+            const activeUserRole = (() => {
+                try {
+                    const au = JSON.parse(sessionStorage.getItem('LTO_ACTIVE_USER') || '{}');
+                    return String(au.role || '').trim().toLowerCase();
+                } catch (e) { return ''; }
+            })();
+            const canPushPendingSettings = activeUserRole === 'super admin' || activeUserRole === 'admintl';
+            if (localStorage.getItem(PENDING_KEY) === '1' && !canPushPendingSettings) {
+                localStorage.removeItem(PENDING_KEY);
+            }
+            if (localStorage.getItem(PENDING_KEY) === '1' && canPushPendingSettings) {
                 if (btnText) btnText.textContent = 'Syncing settings to cloud...';
                 const rawLocal = localStorage.getItem(SETTINGS_KEY);
                 if (rawLocal) {
@@ -167,6 +177,20 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                                         sheet: 'Settings',
                                         settings: localSettings,
                                         settingsJson: JSON.stringify(localSettings),
+                                        platforms: localSettings.platforms || [],
+                                        categoryGroups: localSettings.categoryGroups || {},
+                                        categories: localSettings.categories || [],
+                                        ticketTypes: localSettings.ticketTypes || [],
+                                        actionsTaken: localSettings.actionsTaken || [],
+                                        statuses: localSettings.statuses || [],
+                                        enableResponderClipboard: localSettings.enableResponderClipboard !== false,
+                                        endorsementForm: localSettings.endorsementForm || {},
+                                        reportColumns: localSettings.reportColumns || {},
+                                        reportConfig: localSettings.reportConfig || {},
+                                        preferences: localSettings.preferences || {},
+                                        notifications: localSettings.notifications || {},
+                                        security: localSettings.security || {},
+                                        integrations: localSettings.integrations || {},
                                         updatedAt: localSettings._settingsUpdatedAt
                                     })
                                 }, 10000);
@@ -222,25 +246,56 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                 const cloudTs = Number(cloudSettings._settingsUpdatedAt || 0);
                 const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || '').trim();
                 const localLogsTab = String(localSettings?.integrations?.logsWorksheetName || '').trim();
+                const localSig = localSettings ? JSON.stringify({
+                    platforms: Array.isArray(localSettings.platforms) ? localSettings.platforms : [],
+                    categoryGroups: localSettings.categoryGroups || {},
+                    categories: Array.isArray(localSettings.categories) ? localSettings.categories : []
+                }) : '';
+                const cloudSig = JSON.stringify({
+                    platforms: Array.isArray(cloudSettings.platforms) ? cloudSettings.platforms : [],
+                    categoryGroups: cloudSettings.categoryGroups || {},
+                    categories: Array.isArray(cloudSettings.categories) ? cloudSettings.categories : []
+                });
                 const isAlreadySynced = !!(
                     localSettings &&
                     localStorage.getItem(PENDING_KEY) !== '1' &&
-                    cloudTs > 0 &&
-                    cloudTs === lastSeenTs &&
+                    localSig === cloudSig &&
+                    (cloudTs === 0 || cloudTs === lastSeenTs) &&
                     (!cloudLogsTab || cloudLogsTab === localLogsTab)
                 );
 
-                if (!isAlreadySynced && localStorage.getItem(PENDING_KEY) !== '1') {
-                    if (btnText) btnText.textContent = 'Syncing settings...';
+                const remoteSuperTs = Number(cloudSettings._superSyncRequestedAt || 0);
+                const localSuperTs = Number(localStorage.getItem('LTO_LAST_HANDLED_SUPER_SYNC_AT_V1') || 0);
+                const hasSuperSyncTrigger = remoteSuperTs > localSuperTs;
+
+                if ((!isAlreadySynced && localStorage.getItem(PENDING_KEY) !== '1') || hasSuperSyncTrigger) {
+                    if (btnText) btnText.textContent = hasSuperSyncTrigger ? 'Applying Super Sync...' : 'Syncing settings...';
+                    const safeLocal = (localSettings && typeof localSettings === 'object') ? localSettings : {};
+                    const mergedGroups = {};
+                    const allGroupKeys = Array.from(new Set([
+                        ...Object.keys(safeLocal.categoryGroups || {}),
+                        ...Object.keys(cloudSettings.categoryGroups || {})
+                    ]));
+                    allGroupKeys.forEach(grp => {
+                        const lArr = Array.isArray(safeLocal.categoryGroups?.[grp]) ? safeLocal.categoryGroups[grp] : [];
+                        const cArr = Array.isArray(cloudSettings.categoryGroups?.[grp]) ? cloudSettings.categoryGroups[grp] : [];
+                        const chosen = (cArr.length > 0 || hasSuperSyncTrigger) ? cArr : lArr;
+                        mergedGroups[grp] = Array.from(new Set(chosen.map(x => String(x || '').trim()).filter(Boolean)));
+                    });
+                    const safePlatforms = (Array.isArray(cloudSettings.platforms) && cloudSettings.platforms.length > 0)
+                        ? cloudSettings.platforms
+                        : (Array.isArray(safeLocal.platforms) ? safeLocal.platforms : []);
                     const merged = {
-                        ...(localSettings && typeof localSettings === 'object' ? localSettings : {}),
+                        ...safeLocal,
                         ...cloudSettings,
+                        categoryGroups: mergedGroups,
+                        platforms: safePlatforms,
                         integrations: {
-                            ...((localSettings && localSettings.integrations) || {}),
+                            ...(safeLocal.integrations || {}),
                             ...(cloudSettings.integrations || {})
                         },
                         preferences: {
-                            ...((localSettings && localSettings.preferences) || {}),
+                            ...(safeLocal.preferences || {}),
                             ...(cloudSettings.preferences || {})
                         }
                     };
@@ -329,7 +384,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261203v61';
+    var CURRENT_LOGIN_BUILD = '20261203v64';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {

@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v61";
+const APP_BUILD_VERSION = "20261203v64";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -11,6 +11,7 @@ const LAST_CLOUD_SETTINGS_TS_KEY = "LTO_LAST_CLOUD_SETTINGS_TS_V1";
 const LAST_DEPLOYED_SCRIPT_URL_KEY = "LTO_DEPLOYED_SCRIPT_URL_V1";
 const PENDING_SYNC_QUEUE_KEY = "LTO_PENDING_SYNC_QUEUE_V1";
 const PENDING_SETTINGS_SYNC_KEY = "LTO_PENDING_SETTINGS_SYNC_KEY";
+const LAST_HANDLED_SUPER_SYNC_AT_KEY = "LTO_LAST_HANDLED_SUPER_SYNC_AT_V1";
 
 const TIMER_24H_DURATION_MS = 24 * 60 * 60 * 1000;
 const TIMER_24H_CHECK_INTERVAL_MS = 60 * 1000;
@@ -255,6 +256,11 @@ let pickerViewMonth = 10;
    ============================================================================ */
 
 function getCurrentColorMode() {
+    try {
+        const userKey = "LTO_USER_COLOR_MODE_" + String(currentUser?.username || "default").trim().toLowerCase();
+        const localMode = localStorage.getItem(userKey);
+        if (localMode === "light" || localMode === "dark") return localMode;
+    } catch (e) {}
     const mode = String(AppState.settings?.preferences?.colorMode || "dark").toLowerCase().trim();
     return mode === "light" ? "light" : "dark";
 }
@@ -302,8 +308,14 @@ function applyThemeMode(mode) {
 
 function toggleThemeMode() {
     const nextMode = getCurrentColorMode() === "light" ? "dark" : "light";
+    try {
+        const userKey = "LTO_USER_COLOR_MODE_" + String(currentUser?.username || "default").trim().toLowerCase();
+        localStorage.setItem(userKey, nextMode);
+    } catch (e) {}
     applyThemeMode(nextMode);
-    saveAllSettingsToCloud(true);
+    if (isSuperAdmin() || canUserAccessSettings()) {
+        saveAllSettingsToCloud(true);
+    }
     showToast(`Switched to ${nextMode === "light" ? "Light" : "Dark"} Mode.`);
 }
 
@@ -1970,37 +1982,82 @@ function clearGlobalTimePicker() {
     closeGlobalSystemTimePicker();
 }
 
-function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferIncomingCategories = false) {
+function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferIncomingCategories = false, forceReplaceFromCloud = false) {
     const base = localOrDefaultSettings || {};
     const inc = (incomingSettings && typeof incomingSettings === "object") ? incomingSettings : {};
     const defs = getDefaultSettingsObject();
 
+    const localTs = Number(base._settingsUpdatedAt || 0);
+    const incTs = Number(inc._settingsUpdatedAt || 0);
+    const incomingIsNewerOrAuthoritative = forceReplaceFromCloud || incTs === 0 || localTs === 0 || incTs >= localTs;
+
     const mergedGroups = {};
     const hasIncomingGroups = inc.categoryGroups && typeof inc.categoryGroups === "object" && Object.keys(inc.categoryGroups).length > 0;
+    const totalIncomingCatsCount = hasIncomingGroups
+        ? CATEGORY_GROUPS.reduce((sum, g) => sum + (Array.isArray(inc.categoryGroups?.[g]) ? inc.categoryGroups[g].length : 0), 0)
+        : 0;
 
     CATEGORY_GROUPS.forEach(grp => {
         const localArr = Array.isArray(base.categoryGroups?.[grp]) ? base.categoryGroups[grp] : [];
         const incArr = Array.isArray(inc.categoryGroups?.[grp]) ? inc.categoryGroups[grp] : [];
-        const chosen = (preferIncomingCategories && hasIncomingGroups)
-            ? incArr
-            : (hasIncomingGroups ? Array.from(new Set([...localArr, ...incArr])) : localArr);
+        let chosen;
+        if (forceReplaceFromCloud && hasIncomingGroups) {
+            chosen = incArr;
+        } else if (preferIncomingCategories && hasIncomingGroups && totalIncomingCatsCount > 0 && incomingIsNewerOrAuthoritative) {
+            chosen = incArr.length > 0 ? incArr : localArr;
+        } else if (hasIncomingGroups) {
+            chosen = Array.from(new Set([...localArr, ...incArr]));
+        } else {
+            chosen = localArr;
+        }
         mergedGroups[grp] = Array.from(new Set(chosen.map(x => String(x || '').trim()).filter(Boolean)));
     });
 
-    const rawMergedPlatforms = Array.isArray(inc.platforms) && inc.platforms.length > 0
+    // Preserve any flat categories from inc.categories that are not yet in any group
+    if (Array.isArray(inc.categories) && inc.categories.length > 0) {
+        const knownLower = new Set();
+        CATEGORY_GROUPS.forEach(grp => {
+            mergedGroups[grp].forEach(c => knownLower.add(c.toLowerCase()));
+        });
+        inc.categories.forEach(rawC => {
+            const clean = String(rawC || '').trim();
+            if (clean && !knownLower.has(clean.toLowerCase())) {
+                mergedGroups["Other concerns"].push(clean);
+                knownLower.add(clean.toLowerCase());
+            }
+        });
+    }
+
+    const hasIncomingPlatforms = Array.isArray(inc.platforms) && inc.platforms.length > 0;
+    const rawMergedPlatforms = (hasIncomingPlatforms && (forceReplaceFromCloud || incomingIsNewerOrAuthoritative))
         ? inc.platforms
-        : (base.platforms || AppState.settings.platforms);
-    const mergedPlatforms = rawMergedPlatforms.map(p => {
+        : (Array.isArray(base.platforms) && base.platforms.length > 0 ? base.platforms : (hasIncomingPlatforms ? inc.platforms : defs.platforms));
+
+    const seenPlatNames = new Set();
+    const mergedPlatforms = [];
+    rawMergedPlatforms.forEach(p => {
+        let platObj;
         if (typeof p === "string") {
-            return { name: p, autoGen: false, prefix: "CPAO" };
+            const cleanName = p.trim();
+            platObj = { name: cleanName, autoGen: false, prefix: "" };
+        } else if (p && typeof p === "object") {
+            const cleanName = String(p.name || p.platform || "").trim();
+            const autoFlag = (p.autoGen === true || String(p.autoGen).trim().toLowerCase() === "true" || p.autoGen === 1 || String(p.autoGen).trim().toUpperCase() === "YES");
+            const rawPrefix = p.prefix !== undefined ? String(p.prefix).trim() : (autoFlag ? "CPAO" : "");
+            platObj = {
+                name: cleanName,
+                autoGen: autoFlag,
+                prefix: rawPrefix || (autoFlag ? "CPAO" : "")
+            };
         }
-        const autoFlag = (p.autoGen === true || String(p.autoGen).trim().toLowerCase() === "true" || p.autoGen === 1 || String(p.autoGen).trim().toUpperCase() === "YES");
-        return {
-            name: String(p.name || "").trim(),
-            autoGen: autoFlag,
-            prefix: String(p.prefix || "CPAO").trim()
-        };
-    }).filter(p => p.name);
+        if (platObj && platObj.name) {
+            const key = platObj.name.toUpperCase();
+            if (!seenPlatNames.has(key)) {
+                seenPlatNames.add(key);
+                mergedPlatforms.push(platObj);
+            }
+        }
+    });
 
     const mergedTicketTypes = Array.isArray(inc.ticketTypes) && inc.ticketTypes.length > 0
         ? inc.ticketTypes
@@ -2425,6 +2482,8 @@ function updateUIPrivileges() {
     if (btnTemplate) btnTemplate.style.display = hasTemplateAccess ? 'flex' : 'none';
     if (btnUsers) btnUsers.style.display = hasUserAccess ? 'flex' : 'none';
     if (btnSettings) btnSettings.style.display = hasSettingsAccess ? 'flex' : 'none';
+    const btnSuperSync = document.getElementById('btnSuperSync');
+    if (btnSuperSync) btnSuperSync.style.display = isSuperAdmin() ? 'inline-flex' : 'none';
 }
 
 function toggleGlobalResponderClipboard(enabled) {
@@ -2552,7 +2611,11 @@ function mergeQueuedTicketsIntoList(ticketList) {
 async function flushPendingSyncQueue(silent = true) {
     if (isFlushingSyncQueue || isSavingTicket) return;
     if (hasPendingSettingsSync()) {
-        await saveAllSettingsToCloud(true);
+        if (isSuperAdmin() || isAdminTL() || canUserAccessSettings()) {
+            await saveAllSettingsToCloud(true);
+        } else {
+            setPendingSettingsSync(false);
+        }
     }
     const queue = loadPendingSyncQueue();
     if (!queue.length) {
@@ -2660,8 +2723,46 @@ async function flushPendingSyncQueue(silent = true) {
     }
 }
 
+async function handleIncomingSuperSyncIfNeeded(cloudSettings) {
+    if (!cloudSettings || typeof cloudSettings !== "object") return false;
+    const remoteSuperTs = Number(cloudSettings._superSyncRequestedAt || 0);
+    if (!remoteSuperTs) return false;
+    const localHandledTs = Number(localStorage.getItem(LAST_HANDLED_SUPER_SYNC_AT_KEY) || 0);
+    if (remoteSuperTs <= localHandledTs) return false;
+
+    localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(remoteSuperTs));
+
+    // Force-apply Superadmin's settings to this account
+    AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, true);
+    const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
+    if (cloudLogsTab) {
+        AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
+    }
+    const cloudUpdatedAt = Number(cloudSettings?._settingsUpdatedAt || 0);
+    if (cloudUpdatedAt > 0) {
+        AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
+        localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudUpdatedAt));
+    }
+    setPendingSettingsSync(false);
+    persistLocalSettingsCache();
+
+    // Flush any queued logs on this admin's local PC immediately
+    if (loadPendingSyncQueue().length > 0) {
+        await flushPendingSyncQueue(false);
+    }
+
+    const byWho = String(cloudSettings._superSyncRequestedBy || "Super Admin").trim();
+    showToast(`⚡ Super Sync applied from ${byWho} — settings & queued logs synchronized!`);
+    showCloudSyncSuccessBanner(
+        "⚡ Super Sync Applied",
+        `All settings and local queued logs were synchronized per ${byWho}.`
+    );
+    return true;
+}
+
 async function syncSharedCloudSettingsQuietly() {
-    if (settingsHasUnsavedChanges || hasPendingSettingsSync()) return false;
+    if (settingsHasUnsavedChanges || hasPendingSettingsSync() || activeCloudWriteCount > 0) return false;
+    if (Date.now() - lastCloudWriteAt < 4000) return false;
     const scriptUrl = getActiveSettingsAppsScriptUrl();
     const cachedGetAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY);
     const getActions = Array.from(new Set([cachedGetAct, "getSettings", "loadSettings", "readSettings", "fetchSettings"].filter(Boolean)));
@@ -2682,8 +2783,12 @@ async function syncSharedCloudSettingsQuietly() {
                 const prevSheet = getActiveLogsWorksheetName();
                 const cloudSheetVal = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
                 const hasSharedLogsTabUpdate = !!(cloudSheetVal && cloudSheetVal !== prevSheet);
-                if (hasSharedLogsTabUpdate || cloudUpdatedAt !== lastSeenCloudTs || cloudUpdatedAt === 0) {
-                    AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
+                const superSyncApplied = await handleIncomingSuperSyncIfNeeded(cloudSettings);
+                const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
+                if (superSyncApplied || hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs)) {
+                    if (!superSyncApplied) {
+                        AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, contentDiffers && cloudUpdatedAt === 0);
+                    }
                     if (cloudSheetVal) {
                         AppState.settings.integrations.logsWorksheetName = cloudSheetVal;
                     }
@@ -2723,9 +2828,22 @@ async function syncSharedCloudSettingsQuietly() {
 let realtimePollCycleCount = 0;
 let isPollingRealtime = false;
 
+function computeTicketsFingerprint(list) {
+    if (!Array.isArray(list) || list.length === 0) return "0";
+    let fp = String(list.length);
+    for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        const peId = t.extraData && t.extraData.pendingEdit ? t.extraData.pendingEdit.id : '';
+        const decId = t.extraData && t.extraData.lastEditDecision ? t.extraData.lastEditDecision.id : '';
+        fp += `|${t.adminNo || ''};${t.platform || ''};${t.referralNo || ''};${t.dateReceived || ''};${t.status || ''};${t.category || ''};${t.actionTaken || ''};${t.is24Hours ? 1 : 0};${peId};${decId}`;
+    }
+    return fp;
+}
+
 async function pollRealtimeUpdates() {
+    if (document.hidden) return;
     if (isSavingTicket || activeCloudWriteCount > 0 || isFlushingSyncQueue || isPollingRealtime || isManualCloudSyncing) return;
-    if (Date.now() - lastCloudWriteAt < 2500) return;
+    if (Date.now() - lastCloudWriteAt < 3000) return;
 
     const ticketModalOpen = document.getElementById('ticketModal')?.style.display === 'flex';
     const userModalOpen = document.getElementById('userModal')?.style.display === 'flex';
@@ -2762,28 +2880,10 @@ async function pollRealtimeUpdates() {
             }
             const normalizedCloud = mergeQueuedTicketsIntoList(rawCloudTickets);
 
-            const pickSnapshot = (t) => ({
-                admin: t.adminNo,
-                plat: t.platform,
-                ref: t.referralNo,
-                date: t.dateReceived,
-                type: t.ticketType,
-                comp: t.complainantName,
-                status: t.status,
-                cat: t.category,
-                details: t.ticketDetails,
-                resp: t.responseDetails,
-                remarks: t.remarks,
-                action: t.actionTaken,
-                h24: !!t.is24Hours,
-                pendingEditId: t.extraData && t.extraData.pendingEdit ? t.extraData.pendingEdit.id : '',
-                decisionId: t.extraData && t.extraData.lastEditDecision ? t.extraData.lastEditDecision.id : ''
-            });
+            const currentFp = computeTicketsFingerprint(AppState.tickets);
+            const cloudFp = computeTicketsFingerprint(normalizedCloud);
 
-            const currentJson = JSON.stringify(AppState.tickets.map(pickSnapshot));
-            const cloudJson = JSON.stringify(normalizedCloud.map(pickSnapshot));
-
-            if (currentJson !== cloudJson) {
+            if (currentFp !== cloudFp) {
                 AppState.tickets = normalizedCloud;
                 saveStorage();
                 populateDropdowns();
@@ -2918,12 +3018,16 @@ async function ensureSettingsSyncedBeforeAppLoad() {
     try {
         const hadRawLocalSettings = !!localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (hasPendingSettingsSync()) {
-            setStartupSyncOverlay(
-                true,
-                "Syncing Settings...",
-                "Uploading pending local settings to cloud before loading the app."
-            );
-            await saveAllSettingsToCloud(true);
+            if (isSuperAdmin() || isAdminTL() || canUserAccessSettings()) {
+                setStartupSyncOverlay(
+                    true,
+                    "Syncing Settings...",
+                    "Uploading pending local settings to cloud before loading the app."
+                );
+                await saveAllSettingsToCloud(true);
+            } else {
+                setPendingSettingsSync(false);
+            }
         }
 
         const scriptUrl = getActiveSettingsAppsScriptUrl();
@@ -2949,27 +3053,35 @@ async function ensureSettingsSyncedBeforeAppLoad() {
             } catch (e) {}
         }
 
-        if (cloudSettings && !hasPendingSettingsSync()) {
+        if (cloudSettings) {
+            const remoteSuperTs = Number(cloudSettings?._superSyncRequestedAt || 0);
+            const localHandledTs = Number(localStorage.getItem(LAST_HANDLED_SUPER_SYNC_AT_KEY) || 0);
+            const isSuperSyncTriggered = remoteSuperTs > localHandledTs;
             const lastSeenCloudTs = Number(localStorage.getItem(LAST_CLOUD_SETTINGS_TS_KEY) || 0);
             const cloudUpdatedAt = Number(cloudSettings?._settingsUpdatedAt || 0);
             const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
             const localLogsTab = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
             const hasSharedLogsTabUpdate = !!(cloudLogsTab && cloudLogsTab !== localLogsTab);
-            const needsSync = !hadRawLocalSettings || hasSharedLogsTabUpdate || cloudUpdatedAt !== lastSeenCloudTs || cloudUpdatedAt === 0;
+            const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
+            const needsSync = isSuperSyncTriggered || (!hasPendingSettingsSync() && (!hadRawLocalSettings || hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs)));
 
             if (needsSync) {
                 setStartupSyncOverlay(
                     true,
-                    "Syncing Settings...",
-                    "Downloading latest settings from cloud before loading the app."
+                    isSuperSyncTriggered ? "Applying Super Sync..." : "Syncing Settings...",
+                    isSuperSyncTriggered ? "Applying Super Admin settings and preparing queued log sync..." : "Downloading latest settings from cloud before loading the app."
                 );
-                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
+                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, isSuperSyncTriggered);
                 if (cloudLogsTab) {
                     AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
                 }
                 if (cloudUpdatedAt > 0) {
                     AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
                     localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudUpdatedAt));
+                }
+                if (isSuperSyncTriggered) {
+                    localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(remoteSuperTs));
+                    setPendingSettingsSync(false);
                 }
                 persistLocalSettingsCache();
             }
@@ -3177,6 +3289,102 @@ async function fetchAllCloudData() {
             syncBtn.innerHTML = originalBtnHtml;
         }
     }
+}
+
+let isSuperSyncing = false;
+async function executeSuperAdminSuperSync() {
+    if (!isSuperAdmin()) {
+        showSystemAlert("Access Restricted", "Only Super Admin can run Super Sync.", "🔒");
+        return;
+    }
+    if (isSuperSyncing || isManualCloudSyncing) return;
+
+    isSuperSyncing = true;
+    const btn = document.getElementById('btnSuperSync');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>⚡</span> <span>Super Syncing...</span>';
+    }
+    updateSyncStatusBadge("syncing", "⚡ Super Syncing...");
+
+    try {
+        const nowTs = Date.now();
+        AppState.settings._superSyncRequestedAt = nowTs;
+        AppState.settings._superSyncRequestedBy = currentUser.name || currentUser.username || "Super Admin";
+        AppState.settings._settingsUpdatedAt = nowTs;
+        localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(nowTs));
+        localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(nowTs));
+
+        // 1. Flush any queued logs on this PC first
+        if (loadPendingSyncQueue().length > 0) {
+            await flushPendingSyncQueue(false);
+        }
+
+        // 2. Push ALL settings, users, and off-dates sequentially so Google Apps Script never drops concurrent POSTs
+        const settingsOk = await saveAllSettingsToCloud(true);
+        const usersOk = await saveUsersStorage();
+        await saveOffDatesStorage(true);
+
+        // 3. Re-fetch latest cloud data and refresh UI
+        await Promise.all([
+            fetchUsersFromCloud({ skipRender: true }),
+            fetchFromGoogleSheets({ skipRender: true }),
+            fetchOffDatesFromCloud({ skipRender: true })
+        ]);
+
+        applyThemeMode(getCurrentColorMode());
+        applySystemBranding();
+        checkScheduledPortalAssignment();
+        loadReportConfigToUI();
+        populateEnhancedSettingsUI();
+        populateDropdowns();
+        renderTable();
+        renderDirectoryTable();
+        renderTemplateEditorUI();
+        renderUsersTable();
+        renderSettingsTables();
+        updateKPIs();
+        renderCalcCalendar();
+        renderSavedOffDatesSummary();
+        render24HourReminderBanner();
+        renderEndorsementOverdueBanner();
+        updateFollowupsBadgeAndView();
+        checkIncomingNotificationsPopup();
+        renderNotificationBellUI();
+        updateUIPrivileges();
+
+        const hasQueued = loadPendingSyncQueue().length > 0 || hasPendingSettingsSync();
+        updateSyncStatusBadge(hasQueued ? "queued" : "synced");
+
+        if (settingsOk && usersOk && !hasQueued) {
+            showCloudSyncSuccessBanner(
+                "⚡ Super Sync Complete",
+                "All settings synced to cloud & broadcast to all admin PCs to flush queued logs."
+            );
+            showToast("⚡ Super Sync complete! All accounts & admin queues will sync.");
+        } else {
+            showToast("⚠️ Super Sync finished with warnings — check connection.");
+        }
+    } catch (err) {
+        console.error("Super Sync failed:", err);
+        updateSyncStatusBadge("error");
+        showToast("⚠️ Super Sync encountered an error.");
+    } finally {
+        isSuperSyncing = false;
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+let searchDebounceTimer = null;
+function debouncedRenderTable() {
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+        renderTable();
+    }, 150);
 }
 
 function parseTimeToMinutes(timeStr) {
@@ -3403,25 +3611,68 @@ function setPendingSettingsSync(isPending) {
 
 function parseCloudSettingsResponse(rawResult) {
     if (!rawResult) return null;
-    let obj = rawResult;
-    if (typeof obj === "string") {
-        try { obj = JSON.parse(obj); } catch (e) { return null; }
+    let root = rawResult;
+    if (typeof root === "string") {
+        try { root = JSON.parse(root); } catch (e) { return null; }
     }
-    if (obj && typeof obj === "object") {
-        if (typeof obj.settings === "string") {
-            try { obj = JSON.parse(obj.settings); } catch (e) { return null; }
-        } else if (obj.settings && typeof obj.settings === "object") {
-            obj = obj.settings;
-        } else if (typeof obj.data === "string") {
-            try { obj = JSON.parse(obj.data); } catch (e) { return null; }
-        } else if (obj.data && typeof obj.data === "object" && (obj.data.platforms || obj.data.categories || obj.data.categoryGroups)) {
-            obj = obj.data;
+    let obj = root;
+    if (root && typeof root === "object") {
+        if (typeof root.settings === "string") {
+            try { obj = JSON.parse(root.settings); } catch (e) { return null; }
+        } else if (root.settings && typeof root.settings === "object") {
+            obj = { ...root.settings };
+        } else if (typeof root.data === "string") {
+            try { obj = JSON.parse(root.data); } catch (e) { return null; }
+        } else if (root.data && typeof root.data === "object" && (root.data.platforms || root.data.categories || root.data.categoryGroups)) {
+            obj = { ...root.data };
+        } else {
+            obj = { ...root };
         }
     }
-    if (obj && typeof obj === "object" && (obj.categories || obj.categoryGroups || obj.platforms || obj.endorsementForm || obj.reportConfig || obj.reportColumns || obj.preferences || obj.integrations)) {
+    if (!obj || typeof obj !== "object") return null;
+
+    // Parse any stringified JSON fields returned by Apps Script / Sheets
+    ["platforms", "categoryGroups", "categories", "ticketTypes", "actionsTaken", "statuses", "endorsementForm", "reportColumns", "reportConfig", "preferences", "notifications", "security", "integrations", "userPortalSchedules"].forEach(k => {
+        if (typeof obj[k] === "string" && obj[k].trim()) {
+            try { obj[k] = JSON.parse(obj[k]); } catch (e) {}
+        }
+    });
+
+    // Preserve top-level timestamps / super-sync markers if stored on root envelope
+    if (!obj._settingsUpdatedAt && (root._settingsUpdatedAt || root.updatedAt || obj.updatedAt)) {
+        obj._settingsUpdatedAt = Number(root._settingsUpdatedAt || root.updatedAt || obj.updatedAt || 0);
+    }
+    if (!obj._superSyncRequestedAt && root._superSyncRequestedAt) {
+        obj._superSyncRequestedAt = Number(root._superSyncRequestedAt || 0);
+    }
+    if (!obj._superSyncRequestedBy && root._superSyncRequestedBy) {
+        obj._superSyncRequestedBy = String(root._superSyncRequestedBy || "");
+    }
+
+    if (obj.categories || obj.categoryGroups || obj.platforms || obj.endorsementForm || obj.reportConfig || obj.reportColumns || obj.preferences || obj.integrations) {
         return obj;
     }
     return null;
+}
+
+function computeSettingsSyncSignature(s) {
+    if (!s || typeof s !== "object") return "";
+    try {
+        return JSON.stringify({
+            platforms: Array.isArray(s.platforms) ? s.platforms : [],
+            categoryGroups: s.categoryGroups || {},
+            categories: Array.isArray(s.categories) ? s.categories : [],
+            ticketTypes: Array.isArray(s.ticketTypes) ? s.ticketTypes : [],
+            actionsTaken: Array.isArray(s.actionsTaken) ? s.actionsTaken : [],
+            statuses: Array.isArray(s.statuses) ? s.statuses : [],
+            enableResponderClipboard: s.enableResponderClipboard !== false,
+            enableFollowupsTab: s.enableFollowupsTab !== false,
+            logsWorksheetName: String(s.integrations?.logsWorksheetName || "").trim(),
+            systemName: String(s.preferences?.systemName || "").trim()
+        });
+    } catch (e) {
+        return "";
+    }
 }
 
 async function fetchSettingsFromCloud(options = {}) {
@@ -3459,8 +3710,12 @@ async function fetchSettingsFromCloud(options = {}) {
         const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
         const localLogsTab = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
         const hasSharedLogsTabUpdate = !!(cloudLogsTab && cloudLogsTab !== localLogsTab);
-        if (!hasPendingSettingsSync() && (isManualCloudSyncing || hasSharedLogsTabUpdate || cloudUpdatedAt !== lastSeenCloudTs || cloudUpdatedAt === 0)) {
-            AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
+        const superSyncApplied = await handleIncomingSuperSyncIfNeeded(cloudSettings);
+        const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
+        if (superSyncApplied || (!hasPendingSettingsSync() && (isManualCloudSyncing || hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs)))) {
+            if (!superSyncApplied) {
+                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, !!isManualCloudSyncing || (contentDiffers && cloudUpdatedAt === 0));
+            }
             if (cloudLogsTab) {
                 AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
             }
@@ -3534,9 +3789,39 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
 async function saveAllSettingsToCloud(silent = false) {
     ensureCategoryGroupsInitialized();
     getEndorsementFormConfig();
+
+    const canEditGlobalSettings = isSuperAdmin() || isAdminTL() || canUserAccessSettings();
+    if (!canEditGlobalSettings) {
+        try {
+            const scriptUrlCheck = getActiveSettingsAppsScriptUrl();
+            const cachedGetAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY) || "getSettings";
+            const resp = await fetchWithTimeout(`${scriptUrlCheck}?action=${encodeURIComponent(cachedGetAct)}&sheet=Settings&t=${Date.now()}`, { method: "GET" }, 8000);
+            if (resp.ok) {
+                const rawTxt = await resp.text();
+                let parsed = null;
+                try { parsed = rawTxt ? JSON.parse(rawTxt) : null; } catch (e) { parsed = rawTxt; }
+                const latestCloud = parseCloudSettingsResponse(parsed);
+                if (latestCloud) {
+                    const myPendingEdits = Array.isArray(AppState.settings.pendingTicketEdits) ? AppState.settings.pendingTicketEdits : [];
+                    const myNotifs = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
+                    AppState.settings = mergeSettingsSafely(AppState.settings, latestCloud, true, true);
+                    if (myPendingEdits.length > 0) {
+                        const seenIds = new Set((AppState.settings.pendingTicketEdits || []).map(x => x && x.id).filter(Boolean));
+                        myPendingEdits.forEach(x => { if (x && x.id && !seenIds.has(x.id)) AppState.settings.pendingTicketEdits.push(x); });
+                    }
+                    if (myNotifs.length > 0) {
+                        const seenNIds = new Set((AppState.settings.editApprovalNotifications || []).map(x => x && x.id).filter(Boolean));
+                        myNotifs.forEach(x => { if (x && x.id && !seenNIds.has(x.id)) AppState.settings.editApprovalNotifications.push(x); });
+                    }
+                }
+            }
+        } catch (e) {}
+    }
     AppState.settings._settingsUpdatedAt = Date.now();
     persistLocalSettingsCache();
     setPendingSettingsSync(true);
+    activeCloudWriteCount++;
+    lastCloudWriteAt = Date.now();
     populateDropdowns();
     renderSettingsTables();
 
@@ -3568,6 +3853,9 @@ async function saveAllSettingsToCloud(silent = false) {
     }
 
     if (synced) {
+        if (AppState.settings._settingsUpdatedAt) {
+            localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(AppState.settings._settingsUpdatedAt));
+        }
         updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
         if (!silent) {
             showToast("Settings saved and synced to Google Sheets.");
@@ -3580,6 +3868,8 @@ async function saveAllSettingsToCloud(silent = false) {
         }
         console.warn("Settings cloud sync queued for retry:", lastErr);
     }
+    lastCloudWriteAt = Date.now();
+    activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
     return synced;
 }
 
@@ -7340,15 +7630,33 @@ function closeTicketModal() {
 function getSelectedPlatformAutoGenConfig() {
     const platformName = (document.getElementById('formPlatform')?.value || "").trim();
     const found = (AppState.settings.platforms || []).find(p => {
-        const pName = typeof p === 'string' ? p : p.name;
+        const pName = typeof p === 'string' ? p : (p.name || p.platform || '');
         return String(pName).trim().toLowerCase() === platformName.toLowerCase();
     });
-    if (!found) return { autoGen: false, prefix: "CPAO" };
-    if (typeof found === 'string') return { autoGen: false, prefix: "CPAO" };
-    return {
-        autoGen: !!found.autoGen,
-        prefix: String(found.prefix || "CPAO").trim() || "CPAO"
-    };
+    if (found && typeof found !== 'string') {
+        const rawFlag = found.autoGen !== undefined ? found.autoGen : (found.auto_gen !== undefined ? found.auto_gen : found.autogen);
+        const isAuto = rawFlag === true || rawFlag === 1 || ["true", "yes", "1", "on"].includes(String(rawFlag || "").trim().toLowerCase());
+        return {
+            autoGen: isAuto,
+            prefix: String(found.prefix || "CPAO").trim() || "CPAO"
+        };
+    }
+
+    // Fallback: if this platform exists in AppState.tickets with an auto-generated pattern (<PREFIX>-<8DIGITS>-<ADMIN>-<SEQ>), infer autoGen & prefix
+    if (platformName && Array.isArray(AppState.tickets)) {
+        const lowerPlat = platformName.toLowerCase();
+        for (let i = AppState.tickets.length - 1; i >= 0; i--) {
+            const t = AppState.tickets[i];
+            if (String(t?.platform || "").trim().toLowerCase() !== lowerPlat) continue;
+            const ref = String(t?.referralNo || "").trim().toUpperCase();
+            const m = ref.match(/^([A-Z0-9]+)-(\d{8})-([A-Z0-9]+)-(\d+)$/);
+            if (m && m[1]) {
+                return { autoGen: true, prefix: m[1] };
+            }
+        }
+    }
+
+    return { autoGen: false, prefix: "CPAO" };
 }
 
 function syncReferralInputLockState() {
@@ -7740,7 +8048,9 @@ async function markApprovalNotificationRead(notifId) {
     AppState.settings.editApprovalNotifications = list;
     persistLocalSettingsCache();
     renderNotificationBellUI();
-    saveAllSettingsToCloud(true);
+    if (isSuperAdmin() || isAdminTL() || canUserAccessSettings()) {
+        saveAllSettingsToCloud(true);
+    }
 }
 
 const READ_FOLLOWUP_NOTIFS_KEY = "LTO_READ_FOLLOWUP_NOTIFS_2026";
@@ -7796,7 +8106,9 @@ async function markAllApprovalNotificationsRead() {
     renderNotificationBellUI();
     render24HourReminderBanner();
     renderEndorsementOverdueBanner();
-    saveAllSettingsToCloud(true);
+    if (isSuperAdmin() || isAdminTL() || canUserAccessSettings()) {
+        saveAllSettingsToCloud(true);
+    }
     showToast("All notifications marked as read.");
 }
 

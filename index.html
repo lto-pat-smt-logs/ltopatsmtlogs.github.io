@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261203v61" />
+<link rel="stylesheet" href="style.css?v=20261203v64" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -166,6 +166,10 @@
                 <span>🔄</span> <span>Sync Now</span>
             </button>
 
+            <button id="btnSuperSync" type="button" onclick="executeSuperAdminSuperSync()" style="display: none;" title="Super Sync: Push all settings to all accounts and trigger queued log sync on all admin PCs" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-400 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer">
+                <span>⚡</span> <span>Super Sync</span>
+            </button>
+
             <a id="btnOpenBackendSheet" href="https://docs.google.com/spreadsheets/d/1iZRRQhjPTGnXxBp9DsvEzB5BCkCLtBEMV3O2cuwy2ZU/edit?gid=481048906#gid=481048906" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 text-xs font-semibold transition flex items-center gap-1.5">
                 <span>📊</span> <span>Sheet</span>
             </a>
@@ -281,7 +285,7 @@
                     <span>+</span> <span>New Log</span>
                 </button>
 
-                <input type="text" id="searchInput" oninput="renderTable()" placeholder="Search ticket #, complainant, category, admin..." aria-label="Search ticket logs" class="bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-lg px-2.5 py-2 text-xs text-white w-44 xl:w-52 shrink-0 outline-none" />
+                <input type="text" id="searchInput" oninput="debouncedRenderTable()" placeholder="Search ticket #, complainant, category, admin..." aria-label="Search ticket logs" class="bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-lg px-2.5 py-2 text-xs text-white w-44 xl:w-52 shrink-0 outline-none" />
 
                 <select id="filterPlatform" onchange="renderTable()" aria-label="Filter by platform" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs text-slate-200 shrink-0 outline-none">
                     <option value="">All Platforms</option>
@@ -1823,7 +1827,7 @@
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
 
-<script src="app.js?v=20261203v61"></script>
+<script src="app.js?v=20261203v64"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">
