@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v64";
+const APP_BUILD_VERSION = "20261203v65";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -504,7 +504,9 @@ function readReportColumnsFromInputs() {
         colRegOffice: valOrFallback("cfgRepColRegOffice", cur.colRegOffice),
         colRegTotal: valOrFallback("cfgRepColRegTotal", cur.colRegTotal),
         colRegResolved: valOrFallback("cfgRepColRegResolved", cur.colRegResolved),
-        colRegPending: valOrFallback("cfgRepColRegPending", cur.colRegPending)
+        colRegPending: valOrFallback("cfgRepColRegPending", cur.colRegPending),
+        hdrCoEndorsed: valOrFallback("cfgRepHdrCoEndorsed", cur.hdrCoEndorsed),
+        colCoOffice: valOrFallback("cfgRepColCoOffice", cur.colCoOffice)
     };
 }
 
@@ -8654,6 +8656,8 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
                             if (savedIdx >= 0 && resData && resData.rowIndex) {
                                 AppState.tickets[savedIdx].rowIndex = resData.rowIndex;
                                 saveStorage();
+                            } else if (!isEditing) {
+                                fetchFromGoogleSheets({ skipRender: true });
                             }
 
                             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
@@ -9569,29 +9573,36 @@ async function deleteAllLogsForSelectedDate() {
     updateFollowupsBadgeAndView();
 
             let anyFailed = false;
-            for (const item of deletedItems) {
-                try {
-                    const response = await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
-                        method: "POST",
-                        headers: { "Content-Type": "text/plain;charset=utf-8" },
-                        body: JSON.stringify({
-                            action: "deleteLog",
-                            sheet: getActiveLogsWorksheetName(),
-                            rowIndex: item.rowIndex,
-                            row: item.rowIndex,
-                            referralNo: item.referralNo,
-                            ticketNo: item.referralNo
-                        })
-                    }, 2);
-                    const rawText = await response.text();
-                    let resData = {};
-                    try { resData = rawText ? JSON.parse(rawText) : {}; } catch (e) { resData = {}; }
-                    if (resData && (resData.error || resData.success === false)) {
+            activeCloudWriteCount++;
+            lastCloudWriteAt = Date.now();
+            try {
+                for (const item of deletedItems) {
+                    try {
+                        const response = await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
+                            method: "POST",
+                            headers: { "Content-Type": "text/plain;charset=utf-8" },
+                            body: JSON.stringify({
+                                action: "deleteLog",
+                                sheet: getActiveLogsWorksheetName(),
+                                rowIndex: item.rowIndex,
+                                row: item.rowIndex,
+                                referralNo: item.referralNo,
+                                ticketNo: item.referralNo
+                            })
+                        }, 2);
+                        const rawText = await response.text();
+                        let resData = {};
+                        try { resData = rawText ? JSON.parse(rawText) : {}; } catch (e) { resData = {}; }
+                        if (resData && (resData.error || resData.success === false)) {
+                            anyFailed = true;
+                        }
+                    } catch (e) {
                         anyFailed = true;
                     }
-                } catch (e) {
-                    anyFailed = true;
                 }
+            } finally {
+                lastCloudWriteAt = Date.now();
+                activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
             }
             updateSyncStatusBadge(anyFailed ? "error" : (loadPendingSyncQueue().length > 0 ? "queued" : "synced"));
             showToast(anyFailed ? "Some logs removed locally; cloud delete had errors." : `Deleted ${deletedItems.length} log(s) for ${filterMDY || dateFilter}.`);
@@ -10768,7 +10779,7 @@ function renderPortableSearchListInto(containerEl, doc, query, statusFilter, onO
         openBtn.onclick = () => {
             try { window.focus(); } catch (e) {}
             if (typeof switchMainTab === 'function') switchMainTab('logs');
-            if (typeof viewTicketDetails === 'function') viewTicketDetails(origIndex);
+            if (typeof viewTicketDetails === 'function') openViewTicketModal(origIndex);
             if (typeof onOpenCallback === 'function') onOpenCallback();
         };
         actions.appendChild(openBtn);
@@ -10943,7 +10954,7 @@ function renderQuickSearchModalResults() {
                 </div>
                 <div class="flex items-center gap-1.5">
                     ${t.referralNo ? `<button type="button" onclick="copyTextInPortableDoc(document, '${escapeHtml(String(t.referralNo)).replace(/'/g, "\\'")}', this)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-[10px] font-bold cursor-pointer">📋 Copy #</button>` : ''}
-                    <button type="button" onclick="closeQuickSearchModal(); switchMainTab('logs'); viewTicketDetails(${origIndex});" class="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold cursor-pointer">👁️ Open</button>
+                    <button type="button" onclick="closeQuickSearchModal(); switchMainTab('logs'); openViewTicketModal(${origIndex});" class="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold cursor-pointer">👁️ Open</button>
                 </div>
             </div>
             <div class="text-[11px] font-semibold text-slate-300">${escapeHtml(t.complainantName || 'Unknown')} — ${escapeHtml(t.category || 'Uncategorized')}</div>

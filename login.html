@@ -312,19 +312,9 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     };
 
-    const cachedMatch = usersList.find(
-        item => String(item.username || '').trim().toLowerCase() === u.toLowerCase()
-    );
-    if (cachedMatch && String(cachedMatch.pass ?? cachedMatch.password ?? '') === p) {
-        sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(cachedMatch));
-        await ensureSettingsSyncedBeforeIndex();
-        window.location.href = 'index.html';
-        return;
-    }
-
     try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
         const candidateUrls = getCandidateScriptUrls();
         for (var ci = 0; ci < candidateUrls.length; ci++) {
             try {
@@ -384,7 +374,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261203v64';
+    var CURRENT_LOGIN_BUILD = '20261203v65';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
