@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v66";
+const APP_BUILD_VERSION = "20261203v67";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3789,11 +3789,22 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
         updatedAt: settingsPayload._settingsUpdatedAt || Date.now()
     };
 
-    const resp = await fetchWithRetry(scriptUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(bodyObj)
-    }, 2);
+    let resp;
+    try {
+        resp = await fetchWithTimeout(scriptUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(bodyObj)
+        }, 22000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    } catch (firstErr) {
+        resp = await fetchWithTimeout(scriptUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(bodyObj)
+        }, 22000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    }
 
     const rawText = await resp.text();
     let resData = {};
@@ -3802,9 +3813,12 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
     return { resData, errMsg };
 }
 
-async function saveAllSettingsToCloud(silent = false) {
+async function saveAllSettingsToCloud(silent = false, options = {}) {
     ensureCategoryGroupsInitialized();
     getEndorsementFormConfig();
+    if (Array.isArray(AppState.settings.editApprovalNotifications) && AppState.settings.editApprovalNotifications.length > 30) {
+        AppState.settings.editApprovalNotifications = AppState.settings.editApprovalNotifications.slice(-30);
+    }
 
     const canEditGlobalSettings = isSuperAdmin() || isAdminTL() || canUserAccessSettings();
     if (!canEditGlobalSettings) {
@@ -3838,8 +3852,10 @@ async function saveAllSettingsToCloud(silent = false) {
     setPendingSettingsSync(true);
     activeCloudWriteCount++;
     lastCloudWriteAt = Date.now();
-    populateDropdowns();
-    renderSettingsTables();
+    if (!options || !options.skipUiRefresh) {
+        populateDropdowns();
+        renderSettingsTables();
+    }
 
     const scriptUrl = getActiveSettingsAppsScriptUrl();
     const cachedAction = localStorage.getItem(LAST_WORKING_SAVE_SETTINGS_ACTION_KEY);
@@ -4742,15 +4758,17 @@ async function saveSettingItemForm(e) {
     persistLocalSettingsCache();
     renderSettingsTables();
     populateDropdowns();
-    populateReportFilterDropdowns();
-    generateReport();
-    const _pm1 = document.getElementById('endorsePreviewModal');
-    if (_pm1 && _pm1.style.display === 'flex' && _pm1.dataset.previewSource === 'report') {
-        printReportDocument();
+    if (document.getElementById('viewReports')?.style.display !== 'none') {
+        populateReportFilterDropdowns();
+        generateReport();
+        const _pm1 = document.getElementById('endorsePreviewModal');
+        if (_pm1 && _pm1.style.display === 'flex' && _pm1.dataset.previewSource === 'report') {
+            printReportDocument();
+        }
     }
     closeSettingModal();
     setSettingsFeedbackBanner("Syncing updated setting to Google Sheets...", "saving");
-    const synced = await saveAllSettingsToCloud(true);
+    const synced = await saveAllSettingsToCloud(true, { skipUiRefresh: true });
     if (synced) {
         lastSettingsSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         setSettingsFeedbackBanner("Setting saved and synced to Google Sheets.", "success");
@@ -4773,14 +4791,16 @@ function deleteSettingItem(type, index, groupName = null) {
         persistLocalSettingsCache();
         renderSettingsTables();
         populateDropdowns();
-        populateReportFilterDropdowns();
-        generateReport();
-        const _pm2 = document.getElementById('endorsePreviewModal');
-        if (_pm2 && _pm2.style.display === 'flex' && _pm2.dataset.previewSource === 'report') {
-            printReportDocument();
+        if (document.getElementById('viewReports')?.style.display !== 'none') {
+            populateReportFilterDropdowns();
+            generateReport();
+            const _pm2 = document.getElementById('endorsePreviewModal');
+            if (_pm2 && _pm2.style.display === 'flex' && _pm2.dataset.previewSource === 'report') {
+                printReportDocument();
+            }
         }
         showToast("Item deleted successfully.");
-        saveAllSettingsToCloud(true);
+        saveAllSettingsToCloud(true, { skipUiRefresh: true });
     });
 }
 
@@ -5658,7 +5678,9 @@ function saveReportConfig() {
     persistLocalSettingsCache();
     saveAllSettingsToCloud(true);
     closeReportConfigModal();
-    generateReport();
+    if (document.getElementById('viewReports')?.style.display !== 'none') {
+        generateReport();
+    }
     if (document.getElementById('viewAccomplishment')?.style.display !== 'none') {
         generateAccomplishmentReport();
     }
