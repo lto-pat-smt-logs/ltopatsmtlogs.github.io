@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v60";
+const APP_BUILD_VERSION = "20261203v61";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2899,6 +2899,90 @@ async function checkAndApplyRemoteBuildUpdate() {
     } catch (e) {}
 }
 
+function setStartupSyncOverlay(visible, title = "", message = "") {
+    const overlay = document.getElementById('appStartupSyncOverlay');
+    if (!overlay) return;
+    const titleEl = document.getElementById('appStartupSyncTitle');
+    const msgEl = document.getElementById('appStartupSyncMessage');
+    if (title && titleEl) titleEl.textContent = title;
+    if (message && msgEl) msgEl.textContent = message;
+    overlay.classList.toggle('hidden', !visible);
+}
+
+async function ensureSettingsSyncedBeforeAppLoad() {
+    setStartupSyncOverlay(
+        true,
+        "Checking Settings Sync...",
+        "Verifying that your settings are synchronized with the cloud before loading the app."
+    );
+    try {
+        const hadRawLocalSettings = !!localStorage.getItem(SETTINGS_STORAGE_KEY);
+        if (hasPendingSettingsSync()) {
+            setStartupSyncOverlay(
+                true,
+                "Syncing Settings...",
+                "Uploading pending local settings to cloud before loading the app."
+            );
+            await saveAllSettingsToCloud(true);
+        }
+
+        const scriptUrl = getActiveSettingsAppsScriptUrl();
+        const cachedGetAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY);
+        const getActions = Array.from(new Set([cachedGetAct, "getSettings", "loadSettings", "readSettings", "fetchSettings"].filter(Boolean)));
+        let cloudSettings = null;
+
+        for (const act of getActions) {
+            try {
+                const response = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
+                    method: "GET"
+                }, 9000);
+                if (!response.ok) continue;
+                const rawText = await response.text();
+                let parsedJson = null;
+                try { parsedJson = rawText ? JSON.parse(rawText) : null; } catch (e) { parsedJson = rawText; }
+                const extracted = parseCloudSettingsResponse(parsedJson);
+                if (extracted) {
+                    localStorage.setItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY, act);
+                    cloudSettings = extracted;
+                    break;
+                }
+            } catch (e) {}
+        }
+
+        if (cloudSettings && !hasPendingSettingsSync()) {
+            const lastSeenCloudTs = Number(localStorage.getItem(LAST_CLOUD_SETTINGS_TS_KEY) || 0);
+            const cloudUpdatedAt = Number(cloudSettings?._settingsUpdatedAt || 0);
+            const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
+            const localLogsTab = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
+            const hasSharedLogsTabUpdate = !!(cloudLogsTab && cloudLogsTab !== localLogsTab);
+            const needsSync = !hadRawLocalSettings || hasSharedLogsTabUpdate || cloudUpdatedAt !== lastSeenCloudTs || cloudUpdatedAt === 0;
+
+            if (needsSync) {
+                setStartupSyncOverlay(
+                    true,
+                    "Syncing Settings...",
+                    "Downloading latest settings from cloud before loading the app."
+                );
+                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true);
+                if (cloudLogsTab) {
+                    AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
+                }
+                if (cloudUpdatedAt > 0) {
+                    AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
+                    localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudUpdatedAt));
+                }
+                persistLocalSettingsCache();
+            }
+        }
+    } catch (e) {
+        console.warn("Pre-load settings sync check failed, using cached settings:", e);
+    } finally {
+        ensureCategoryGroupsInitialized();
+        getEndorsementFormConfig();
+        persistLocalSettingsCache();
+    }
+}
+
 async function initSystem() {
     if (!enforceActiveSessionOrRedirect()) return;
     setupSessionAndIdleGuards();
@@ -2907,6 +2991,20 @@ async function initSystem() {
     }
 
     loadLocalSettingsCache();
+
+    // Auto-migrate stale cached Apps Script URL when a new default deployment is shipped
+    try {
+        const lastDeployedUrl = localStorage.getItem(LAST_DEPLOYED_SCRIPT_URL_KEY);
+        if (lastDeployedUrl !== APPS_SCRIPT_URL) {
+            if (AppState.settings?.integrations) AppState.settings.integrations.appsScriptUrl = APPS_SCRIPT_URL;
+            localStorage.setItem(LAST_DEPLOYED_SCRIPT_URL_KEY, APPS_SCRIPT_URL);
+            persistLocalSettingsCache();
+        }
+    } catch (e) {}
+
+    // Check if settings are synced (and sync if not) BEFORE loading the app UI
+    await ensureSettingsSyncedBeforeAppLoad();
+
     applyThemeMode(getCurrentColorMode());
     applySystemBranding();
     ensureCategoryGroupsInitialized();
@@ -2955,14 +3053,14 @@ async function initSystem() {
     render24HourReminderBanner();
     renderEndorsementOverdueBanner();
     updateFollowupsBadgeAndView();
+    setStartupSyncOverlay(false);
     updateSyncStatusBadge("syncing");
 
     (async () => {
         const syncStartedAt = performance.now();
         try {
             await flushPendingSyncQueue(true);
-            const [, , logsOk] = await Promise.all([
-                fetchSettingsFromCloud({ skipRender: true }),
+            const [, logsOk] = await Promise.all([
                 fetchUsersFromCloud({ skipRender: true }),
                 fetchFromGoogleSheets({ skipRender: true }),
                 fetchOffDatesFromCloud({ skipRender: true })
@@ -3000,16 +3098,6 @@ async function initSystem() {
             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
         }
     })();
-
-    // Auto-migrate stale cached Apps Script URL when a new default deployment is shipped
-    try {
-        const lastDeployedUrl = localStorage.getItem(LAST_DEPLOYED_SCRIPT_URL_KEY);
-        if (lastDeployedUrl !== APPS_SCRIPT_URL) {
-            if (AppState.settings?.integrations) AppState.settings.integrations.appsScriptUrl = APPS_SCRIPT_URL;
-            localStorage.setItem(LAST_DEPLOYED_SCRIPT_URL_KEY, APPS_SCRIPT_URL);
-            persistLocalSettingsCache();
-        }
-    } catch (e) {}
 
     checkAndApplyRemoteBuildUpdate();
     setInterval(checkAndApplyRemoteBuildUpdate, 45000);

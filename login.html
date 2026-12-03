@@ -87,11 +87,182 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     } catch (err) {}
 
+    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
+
+    const getCandidateScriptUrls = () => {
+        const urls = [defaultScriptUrl];
+        try {
+            const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
+            const sObj = sRaw ? JSON.parse(sRaw) : null;
+            if (sObj && sObj.integrations && sObj.integrations.appsScriptUrl && sObj.integrations.appsScriptUrl !== defaultScriptUrl) {
+                urls.push(sObj.integrations.appsScriptUrl);
+            }
+        } catch (e) {}
+        return urls;
+    };
+
+    const parseCloudSettingsPayload = (rawResult) => {
+        if (!rawResult) return null;
+        let obj = rawResult;
+        if (typeof obj === 'string') {
+            try { obj = JSON.parse(obj); } catch (e) { return null; }
+        }
+        if (obj && typeof obj === 'object') {
+            if (typeof obj.settings === 'string') {
+                try { obj = JSON.parse(obj.settings); } catch (e) { return null; }
+            } else if (obj.settings && typeof obj.settings === 'object') {
+                obj = obj.settings;
+            } else if (typeof obj.data === 'string') {
+                try { obj = JSON.parse(obj.data); } catch (e) { return null; }
+            } else if (obj.data && typeof obj.data === 'object' && (obj.data.platforms || obj.data.categories || obj.data.categoryGroups)) {
+                obj = obj.data;
+            }
+        }
+        if (obj && typeof obj === 'object' && (obj.categories || obj.categoryGroups || obj.platforms || obj.endorsementForm || obj.reportConfig || obj.reportColumns || obj.preferences || obj.integrations)) {
+            return obj;
+        }
+        return null;
+    };
+
+    const ensureSettingsSyncedBeforeIndex = async () => {
+        const SETTINGS_KEY = 'LTO_CPAO_SETTINGS_2026';
+        const LAST_TS_KEY = 'LTO_LAST_CLOUD_SETTINGS_TS_V1';
+        const PENDING_KEY = 'LTO_PENDING_SETTINGS_SYNC_KEY';
+        const GET_ACT_KEY = 'LTO_WORKING_GET_SETTINGS_ACTION_V1';
+        const SAVE_ACT_KEY = 'LTO_WORKING_SAVE_SETTINGS_ACTION_V1';
+        const candidateUrls = getCandidateScriptUrls();
+        const activeUrl = candidateUrls[candidateUrls.length - 1] || defaultScriptUrl;
+
+        const fetchWithTimeoutLogin = async (url, opts, ms = 9000) => {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+            try {
+                return await fetch(url, { ...opts, mode: 'cors', cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
+            } finally {
+                if (tid) clearTimeout(tid);
+            }
+        };
+
+        try {
+            if (btnText) btnText.textContent = 'Checking settings sync...';
+
+            // 1. If local settings have pending changes, push them to cloud first
+            if (localStorage.getItem(PENDING_KEY) === '1') {
+                if (btnText) btnText.textContent = 'Syncing settings to cloud...';
+                const rawLocal = localStorage.getItem(SETTINGS_KEY);
+                if (rawLocal) {
+                    let localSettings = null;
+                    try { localSettings = JSON.parse(rawLocal); } catch (e) {}
+                    if (localSettings && typeof localSettings === 'object') {
+                        localSettings._settingsUpdatedAt = Date.now();
+                        const cachedSaveAct = localStorage.getItem(SAVE_ACT_KEY);
+                        const saveActions = Array.from(new Set([cachedSaveAct, 'saveSettings', 'updateSettings', 'setSettings', 'saveConfig', 'writeSettings'].filter(Boolean)));
+                        for (const act of saveActions) {
+                            try {
+                                const resp = await fetchWithTimeoutLogin(activeUrl, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                                    body: JSON.stringify({
+                                        action: act,
+                                        sheet: 'Settings',
+                                        settings: localSettings,
+                                        settingsJson: JSON.stringify(localSettings),
+                                        updatedAt: localSettings._settingsUpdatedAt
+                                    })
+                                }, 10000);
+                                if (!resp.ok) continue;
+                                const txt = await resp.text();
+                                let resJson = {};
+                                try { resJson = txt ? JSON.parse(txt) : {}; } catch (e) {}
+                                const errMsg = (resJson && (resJson.error || (resJson.success === false && (resJson.message || 'Save settings failed')))) || '';
+                                if (!errMsg) {
+                                    localStorage.setItem(SAVE_ACT_KEY, act);
+                                    localStorage.removeItem(PENDING_KEY);
+                                    localStorage.setItem(SETTINGS_KEY, JSON.stringify(localSettings));
+                                    localStorage.setItem(LAST_TS_KEY, String(localSettings._settingsUpdatedAt));
+                                    break;
+                                }
+                            } catch (e) {}
+                        }
+                    }
+                }
+            }
+
+            // 2. Check cloud settings and sync if missing or out-of-date
+            const cachedGetAct = localStorage.getItem(GET_ACT_KEY);
+            const getActions = Array.from(new Set([cachedGetAct, 'getSettings', 'loadSettings', 'readSettings', 'fetchSettings'].filter(Boolean)));
+            let cloudSettings = null;
+            for (const baseUrl of candidateUrls) {
+                for (const act of getActions) {
+                    try {
+                        const resp = await fetchWithTimeoutLogin(`${baseUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, { method: 'GET' }, 9000);
+                        if (!resp.ok) continue;
+                        const txt = await resp.text();
+                        let parsed = null;
+                        try { parsed = txt ? JSON.parse(txt) : null; } catch (e) { parsed = txt; }
+                        const extracted = parseCloudSettingsPayload(parsed);
+                        if (extracted) {
+                            localStorage.setItem(GET_ACT_KEY, act);
+                            cloudSettings = extracted;
+                            break;
+                        }
+                    } catch (e) {}
+                }
+                if (cloudSettings) break;
+            }
+
+            if (cloudSettings) {
+                let localSettings = null;
+                try {
+                    const raw = localStorage.getItem(SETTINGS_KEY);
+                    if (raw) localSettings = JSON.parse(raw);
+                } catch (e) {}
+
+                const lastSeenTs = Number(localStorage.getItem(LAST_TS_KEY) || 0);
+                const cloudTs = Number(cloudSettings._settingsUpdatedAt || 0);
+                const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || '').trim();
+                const localLogsTab = String(localSettings?.integrations?.logsWorksheetName || '').trim();
+                const isAlreadySynced = !!(
+                    localSettings &&
+                    localStorage.getItem(PENDING_KEY) !== '1' &&
+                    cloudTs > 0 &&
+                    cloudTs === lastSeenTs &&
+                    (!cloudLogsTab || cloudLogsTab === localLogsTab)
+                );
+
+                if (!isAlreadySynced && localStorage.getItem(PENDING_KEY) !== '1') {
+                    if (btnText) btnText.textContent = 'Syncing settings...';
+                    const merged = {
+                        ...(localSettings && typeof localSettings === 'object' ? localSettings : {}),
+                        ...cloudSettings,
+                        integrations: {
+                            ...((localSettings && localSettings.integrations) || {}),
+                            ...(cloudSettings.integrations || {})
+                        },
+                        preferences: {
+                            ...((localSettings && localSettings.preferences) || {}),
+                            ...(cloudSettings.preferences || {})
+                        }
+                    };
+                    localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+                    if (cloudTs > 0) {
+                        localStorage.setItem(LAST_TS_KEY, String(cloudTs));
+                    }
+                    localStorage.removeItem(PENDING_KEY);
+                }
+            }
+            sessionStorage.setItem('LTO_LOGIN_SETTINGS_SYNCED_AT', String(Date.now()));
+        } catch (err) {
+            console.warn('Pre-login settings sync check skipped:', err);
+        }
+    };
+
     const cachedMatch = usersList.find(
         item => String(item.username || '').trim().toLowerCase() === u.toLowerCase()
     );
     if (cachedMatch && String(cachedMatch.pass ?? cachedMatch.password ?? '') === p) {
         sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(cachedMatch));
+        await ensureSettingsSyncedBeforeIndex();
         window.location.href = 'index.html';
         return;
     }
@@ -99,15 +270,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 8000);
-        var defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
-        var candidateUrls = [defaultScriptUrl];
-        try {
-            var sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
-            var sObj = sRaw ? JSON.parse(sRaw) : null;
-            if (sObj && sObj.integrations && sObj.integrations.appsScriptUrl && sObj.integrations.appsScriptUrl !== defaultScriptUrl) {
-                candidateUrls.push(sObj.integrations.appsScriptUrl);
-            }
-        } catch (e) {}
+        const candidateUrls = getCandidateScriptUrls();
         for (var ci = 0; ci < candidateUrls.length; ci++) {
             try {
                 const resp = await fetch(candidateUrls[ci] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
@@ -140,6 +303,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     }
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
+    await ensureSettingsSyncedBeforeIndex();
     window.location.href = 'index.html';
 });
 </script>
@@ -165,7 +329,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261203v60';
+    var CURRENT_LOGIN_BUILD = '20261203v61';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
