@@ -88,7 +88,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     } catch (err) {}
 
     const cachedMatch = usersList.find(
-        item => String(item.username || '').trim() === u
+        item => String(item.username || '').trim().toLowerCase() === u.toLowerCase()
     );
     if (cachedMatch && String(cachedMatch.pass ?? cachedMatch.password ?? '') === p) {
         sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(cachedMatch));
@@ -99,31 +99,39 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 8000);
-        var loginScriptUrl = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
+        var defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
+        var candidateUrls = [defaultScriptUrl];
         try {
             var sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
             var sObj = sRaw ? JSON.parse(sRaw) : null;
-            if (sObj && sObj.integrations && sObj.integrations.appsScriptUrl) loginScriptUrl = sObj.integrations.appsScriptUrl;
-        } catch (e) {}
-        const resp = await fetch(loginScriptUrl + '?action=getUsers&sheet=Users&t=' + Date.now(), {
-            method: 'GET',
-            mode: 'cors',
-            cache: 'no-store',
-            signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-        if (resp.ok) {
-            const data = await resp.json();
-            const cloudUsers = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
-            if (cloudUsers.length > 0) {
-                usersList = cloudUsers;
-                localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(cloudUsers));
+            if (sObj && sObj.integrations && sObj.integrations.appsScriptUrl && sObj.integrations.appsScriptUrl !== defaultScriptUrl) {
+                candidateUrls.push(sObj.integrations.appsScriptUrl);
             }
+        } catch (e) {}
+        for (var ci = 0; ci < candidateUrls.length; ci++) {
+            try {
+                const resp = await fetch(candidateUrls[ci] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
+                    method: 'GET',
+                    mode: 'cors',
+                    cache: 'no-store',
+                    signal: controller.signal
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    const cloudUsers = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
+                    if (cloudUsers.length > 0) {
+                        usersList = cloudUsers;
+                        localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(cloudUsers));
+                        break;
+                    }
+                }
+            } catch (e2) {}
         }
+        clearTimeout(timeoutId);
     } catch (err) {}
 
     const matchedUser = usersList.find(
-        item => String(item.username || '').trim() === u
+        item => String(item.username || '').trim().toLowerCase() === u.toLowerCase()
     );
 
     if (!matchedUser || String(matchedUser.pass ?? matchedUser.password ?? '') !== p) {
@@ -142,9 +150,10 @@ try {
         var parsedSet = JSON.parse(cachedSet);
         var prefs = parsedSet && parsedSet.preferences;
         if (prefs && prefs.systemName) {
+            var resolvedSysName = /^(?:LTO\s+)?PAT\/SMT(?:\s+Logs)?(?:\s+System)?$/i.test(String(prefs.systemName).trim()) ? 'LTO Konek' : prefs.systemName;
             var tEl = document.getElementById('loginSystemTitle');
-            if (tEl) tEl.textContent = prefs.systemName;
-            document.title = 'Login — ' + prefs.systemName;
+            if (tEl) tEl.textContent = resolvedSysName;
+            document.title = 'Login — ' + resolvedSysName;
         }
         if (prefs && prefs.systemSubtitle) {
             var sEl = document.getElementById('loginSystemSubtitle');

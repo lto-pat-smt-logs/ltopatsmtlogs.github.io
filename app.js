@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v41";
+const APP_BUILD_VERSION = "20261203v44";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -260,7 +260,10 @@ function getCurrentColorMode() {
 function applySystemBranding() {
     const pref = AppState.settings?.preferences || {};
     let sysName = String(pref.systemName || "LTO Konek").trim() || "LTO Konek";
-    if (sysName === "PAT/SMT Logs System") sysName = "LTO Konek";
+    if (/^(?:LTO\s+)?PAT\/SMT(?:\s+Logs)?(?:\s+System)?$/i.test(sysName)) {
+        sysName = "LTO Konek";
+        if (AppState.settings?.preferences) AppState.settings.preferences.systemName = "LTO Konek";
+    }
     const sysSubtitle = String(pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal").trim();
     const titleEl = document.getElementById("headerSystemTitle");
     const subEl = document.getElementById("headerSystemSubtitle");
@@ -3690,6 +3693,43 @@ function populateDropdowns() {
         filterStat.innerHTML = '<option value="">All Statuses</option>';
         (AppState.settings.statuses || []).forEach(s => { filterStat.innerHTML += `<option value="${s}">${s}</option>`; });
         if(cur) filterStat.value = cur;
+    }
+
+    const filterCat = document.getElementById('filterCategory');
+    if (filterCat) {
+        const curFilterCat = filterCat.value;
+        const allCategoriesList = [];
+        const seenCategories = new Set();
+        ensureCategoryGroupsInitialized();
+        (CATEGORY_GROUPS || []).forEach(grp => {
+            (AppState.settings.categoryGroups?.[grp] || []).forEach(c => {
+                const clean = String(c || '').trim();
+                if (clean && !seenCategories.has(clean.toLowerCase())) {
+                    seenCategories.add(clean.toLowerCase());
+                    allCategoriesList.push(clean);
+                }
+            });
+        });
+        (AppState.settings.categories || []).forEach(c => {
+            const clean = String(c || '').trim();
+            if (clean && !seenCategories.has(clean.toLowerCase())) {
+                seenCategories.add(clean.toLowerCase());
+                allCategoriesList.push(clean);
+            }
+        });
+        (AppState.tickets || []).forEach(t => {
+            const clean = String(t.category || '').trim();
+            if (clean && !seenCategories.has(clean.toLowerCase())) {
+                seenCategories.add(clean.toLowerCase());
+                allCategoriesList.push(clean);
+            }
+        });
+        allCategoriesList.sort((a, b) => a.localeCompare(b));
+        filterCat.innerHTML = '<option value="">All Categories</option>';
+        allCategoriesList.forEach(c => {
+            filterCat.innerHTML += `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`;
+        });
+        if (curFilterCat) filterCat.value = curFilterCat;
     }
 
     renderSettingsTables();
@@ -8717,6 +8757,7 @@ function renderTable() {
     const platFilter = document.getElementById('filterPlatform')?.value || '';
     const statFilter = document.getElementById('filterStatus')?.value || '';
     const actionFilter = document.getElementById('filterActionTaken')?.value || '';
+    const catFilter = document.getElementById('filterCategory')?.value || '';
     const dateFilter = document.getElementById('filterDate')?.value || '';
     const scopeFilter = document.getElementById('superadminViewScope')?.value || 'all';
 
@@ -8764,6 +8805,7 @@ function renderTable() {
         if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
         if (statFilter && String(t.status || '').trim().toLowerCase() !== statFilter.trim().toLowerCase()) return false;
         if (actionFilter && String(t.actionTaken || '').trim().toLowerCase() !== actionFilter.trim().toLowerCase()) return false;
+        if (catFilter && String(t.category || '').trim().toLowerCase() !== catFilter.trim().toLowerCase()) return false;
         if (dateFilter) {
             const filterMDY = isoToMMDDYYYY(dateFilter);
             const cleanTD = formatCleanDate(t.dateReceived);
@@ -8907,6 +8949,7 @@ function getScopedTicketsForStats() {
     const platFilter = document.getElementById('filterPlatform')?.value || '';
     const statFilter = document.getElementById('filterStatus')?.value || '';
     const actionFilter = document.getElementById('filterActionTaken')?.value || '';
+    const catFilter = document.getElementById('filterCategory')?.value || '';
     const dateFilter = document.getElementById('filterDate')?.value || '';
     const scopeFilter = document.getElementById('superadminViewScope')?.value || 'my';
 
@@ -8946,6 +8989,7 @@ function getScopedTicketsForStats() {
         if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
         if (statFilter && String(t.status || '').trim().toLowerCase() !== statFilter.trim().toLowerCase()) return false;
         if (actionFilter && String(t.actionTaken || '').trim().toLowerCase() !== actionFilter.trim().toLowerCase()) return false;
+        if (catFilter && String(t.category || '').trim().toLowerCase() !== catFilter.trim().toLowerCase()) return false;
         if (dateFilter) {
             const filterMDY = isoToMMDDYYYY(dateFilter);
             const cleanTD = formatCleanDate(t.dateReceived);
