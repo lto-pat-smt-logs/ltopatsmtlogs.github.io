@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v65";
+const APP_BUILD_VERSION = "20261203v66";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3012,6 +3012,20 @@ function setStartupSyncOverlay(visible, title = "", message = "") {
 }
 
 async function ensureSettingsSyncedBeforeAppLoad() {
+    try {
+        const loginSyncedAt = Number(sessionStorage.getItem('LTO_LOGIN_SETTINGS_SYNCED_AT') || 0);
+        if (loginSyncedAt > 0) {
+            sessionStorage.removeItem('LTO_LOGIN_SETTINGS_SYNCED_AT');
+            if ((Date.now() - loginSyncedAt) < 15000 && !hasPendingSettingsSync() && !!localStorage.getItem(SETTINGS_STORAGE_KEY)) {
+                ensureCategoryGroupsInitialized();
+                getEndorsementFormConfig();
+                persistLocalSettingsCache();
+                setStartupSyncOverlay(false);
+                return;
+            }
+        }
+    } catch (e) {}
+
     setStartupSyncOverlay(
         true,
         "Checking Settings Sync...",

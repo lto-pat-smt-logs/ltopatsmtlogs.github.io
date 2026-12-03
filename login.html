@@ -124,24 +124,47 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         return null;
     };
 
-    const ensureSettingsSyncedBeforeIndex = async () => {
+    const fetchWithTimeoutLogin = async (url, opts, ms = 7000) => {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const tid = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+        try {
+            return await fetch(url, { ...opts, mode: 'cors', cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
+        } finally {
+            if (tid) clearTimeout(tid);
+        }
+    };
+
+    const fetchCloudSettingsForLogin = async () => {
+        const GET_ACT_KEY = 'LTO_WORKING_GET_SETTINGS_ACTION_V1';
+        const candidateUrls = getCandidateScriptUrls();
+        const cachedGetAct = localStorage.getItem(GET_ACT_KEY);
+        const getActions = Array.from(new Set([cachedGetAct, 'getSettings', 'loadSettings', 'readSettings', 'fetchSettings'].filter(Boolean)));
+        for (const baseUrl of candidateUrls) {
+            for (const act of getActions) {
+                try {
+                    const resp = await fetchWithTimeoutLogin(`${baseUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, { method: 'GET' }, 7000);
+                    if (!resp.ok) continue;
+                    const txt = await resp.text();
+                    let parsed = null;
+                    try { parsed = txt ? JSON.parse(txt) : null; } catch (e) { parsed = txt; }
+                    const extracted = parseCloudSettingsPayload(parsed);
+                    if (extracted) {
+                        localStorage.setItem(GET_ACT_KEY, act);
+                        return extracted;
+                    }
+                } catch (e) {}
+            }
+        }
+        return null;
+    };
+
+    const ensureSettingsSyncedBeforeIndex = async (prefetchedSettingsPromise = null) => {
         const SETTINGS_KEY = 'LTO_CPAO_SETTINGS_2026';
         const LAST_TS_KEY = 'LTO_LAST_CLOUD_SETTINGS_TS_V1';
         const PENDING_KEY = 'LTO_PENDING_SETTINGS_SYNC_KEY';
-        const GET_ACT_KEY = 'LTO_WORKING_GET_SETTINGS_ACTION_V1';
         const SAVE_ACT_KEY = 'LTO_WORKING_SAVE_SETTINGS_ACTION_V1';
         const candidateUrls = getCandidateScriptUrls();
         const activeUrl = candidateUrls[candidateUrls.length - 1] || defaultScriptUrl;
-
-        const fetchWithTimeoutLogin = async (url, opts, ms = 9000) => {
-            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const tid = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
-            try {
-                return await fetch(url, { ...opts, mode: 'cors', cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
-            } finally {
-                if (tid) clearTimeout(tid);
-            }
-        };
 
         try {
             if (btnText) btnText.textContent = 'Checking settings sync...';
@@ -193,7 +216,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                                         integrations: localSettings.integrations || {},
                                         updatedAt: localSettings._settingsUpdatedAt
                                     })
-                                }, 10000);
+                                }, 8000);
                                 if (!resp.ok) continue;
                                 const txt = await resp.text();
                                 let resJson = {};
@@ -212,28 +235,8 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                 }
             }
 
-            // 2. Check cloud settings and sync if missing or out-of-date
-            const cachedGetAct = localStorage.getItem(GET_ACT_KEY);
-            const getActions = Array.from(new Set([cachedGetAct, 'getSettings', 'loadSettings', 'readSettings', 'fetchSettings'].filter(Boolean)));
-            let cloudSettings = null;
-            for (const baseUrl of candidateUrls) {
-                for (const act of getActions) {
-                    try {
-                        const resp = await fetchWithTimeoutLogin(`${baseUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, { method: 'GET' }, 9000);
-                        if (!resp.ok) continue;
-                        const txt = await resp.text();
-                        let parsed = null;
-                        try { parsed = txt ? JSON.parse(txt) : null; } catch (e) { parsed = txt; }
-                        const extracted = parseCloudSettingsPayload(parsed);
-                        if (extracted) {
-                            localStorage.setItem(GET_ACT_KEY, act);
-                            cloudSettings = extracted;
-                            break;
-                        }
-                    } catch (e) {}
-                }
-                if (cloudSettings) break;
-            }
+            // 2. Use the already-prefetched cloud settings (ran in parallel with getUsers)
+            const cloudSettings = prefetchedSettingsPromise ? await prefetchedSettingsPromise : await fetchCloudSettingsForLogin();
 
             if (cloudSettings) {
                 let localSettings = null;
@@ -312,6 +315,9 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     };
 
+    // Start fetching cloud settings in parallel with cloud users verification
+    const prefetchedSettingsPromise = fetchCloudSettingsForLogin();
+
     try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 6000);
@@ -348,7 +354,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     }
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
-    await ensureSettingsSyncedBeforeIndex();
+    await ensureSettingsSyncedBeforeIndex(prefetchedSettingsPromise);
     window.location.href = 'index.html';
 });
 </script>
@@ -374,7 +380,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261203v65';
+    var CURRENT_LOGIN_BUILD = '20261203v66';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
