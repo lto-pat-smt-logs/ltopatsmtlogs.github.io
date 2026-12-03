@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v45";
+const APP_BUILD_VERSION = "20261203v57";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -63,7 +63,7 @@ const DEFAULT_REPORT_COLUMNS = {
     colRegPending: "PENDING",
 
     hdrCoEndorsed: "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE",
-    colCoOffice: "CO OFFICE"
+    colCoOffice: "OFFICE"
 };
 
 const STANDARD_ENDORSEMENT_TEMPLATE_FIELDS = {
@@ -452,6 +452,9 @@ function getReportColumnsConfig() {
     };
     if (!merged.hdrCoEndorsed || merged.hdrCoEndorsed === "TOTAL CONCERNS ENDORSED TO CO OFFICES") {
         merged.hdrCoEndorsed = "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE";
+    }
+    if (!merged.colCoOffice || String(merged.colCoOffice).trim().toUpperCase() === "CO OFFICE" || String(merged.colCoOffice).trim() === "Office") {
+        merged.colCoOffice = "OFFICE";
     }
     return merged;
 }
@@ -1074,7 +1077,7 @@ function applyPrintPaperSize(paperKey) {
                 margin: 10mm;
             }
             @page landscapePage {
-                size: landscape;
+                size: ${cssSize.replace('portrait', 'landscape')};
                 margin: 10mm;
             }
         }
@@ -1088,21 +1091,73 @@ function applyPrintPaperSize(paperKey) {
 function getSmartReportRowLimits(paperKey) {
     switch (String(paperKey || "letter").toLowerCase()) {
         case "a3":
-            return { groupRows: 36, masterRows: 20 };
+            return { groupRows: 40, masterRows: 28 };
         case "legal":
-            return { groupRows: 26, masterRows: 15 };
+            return { groupRows: 38, masterRows: 24 };
         case "long":
-            return { groupRows: 24, masterRows: 14 };
+            return { groupRows: 37, masterRows: 22 };
         case "a4":
-            return { groupRows: 22, masterRows: 13 };
+            return { groupRows: 36, masterRows: 21 };
         case "letter":
         default:
-            return { groupRows: 20, masterRows: 12 };
+            return { groupRows: 36, masterRows: 20 };
     }
 }
 
-function autoFitReportPagesForPrint() {
-    const printArea = document.getElementById("endorseLetterPrintArea");
+function packPortalEndorseCardsForPaper(rootEl, maxPortraitH, paper) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll(".report-portal-endorse-pack").forEach(pack => {
+        const parent = pack.parentNode;
+        while (pack.firstChild) parent.insertBefore(pack.firstChild, pack);
+        parent.removeChild(pack);
+    });
+
+    const cards = Array.from(rootEl.querySelectorAll(".report-portal-endorse-card"));
+    if (cards.length === 0) return;
+
+    cards.forEach(c => {
+        c.style.zoom = "";
+        c.classList.remove("report-page-break");
+    });
+
+    const isLongPaper = (paper === "long" || paper === "legal" || paper === "a3");
+    const heights = cards.map(c => Math.max(80, c.scrollHeight || c.offsetHeight || 220));
+    const totalH = heights.reduce((a, b) => a + b, 0) + (cards.length - 1) * 12;
+
+    let groups = [];
+    const maxSinglePageFactor = isLongPaper ? 1.28 : 1.18;
+    if (totalH <= maxPortraitH * maxSinglePageFactor) {
+        groups = [cards];
+    } else if (cards.length >= 4) {
+        // Keep Portal Distribution + Regional Offices + Central Office together on the same page
+        groups = [[cards[0]], cards.slice(1)];
+    } else {
+        groups = [cards];
+    }
+
+    const anchorParent = cards[0].parentNode;
+    let insertBeforeNode = cards[0];
+    groups.forEach(group => {
+        const packDiv = document.createElement("div");
+        packDiv.className = "report-a4-page report-portal-endorse-pack report-page-break space-y-3";
+        packDiv.style.breakInside = "avoid";
+        packDiv.style.pageBreakInside = "avoid";
+        anchorParent.insertBefore(packDiv, insertBeforeNode);
+        group.forEach(c => {
+            c.classList.remove("report-page-break");
+            packDiv.appendChild(c);
+        });
+        const packH = packDiv.scrollHeight || packDiv.offsetHeight;
+        if (packH > maxPortraitH) {
+            const scale = Math.max(0.66, Math.min(0.98, maxPortraitH / packH));
+            packDiv.style.zoom = scale.toFixed(3);
+        }
+        insertBeforeNode = packDiv.nextSibling;
+    });
+}
+
+function autoFitReportPagesForPrint(targetRoot = null) {
+    const printArea = targetRoot || document.getElementById("endorseLetterPrintArea");
     if (!printArea) return [];
     const paper = getSelectedReportPaperSize();
     const pxPerIn = 96;
@@ -1114,25 +1169,34 @@ function autoFitReportPagesForPrint() {
         a3: { w: 11.69, h: 16.54 }
     }[paper] || { w: 8.5, h: 11 };
 
-    const maxPortraitH = (dims.h - 1.1) * pxPerIn;
-    const maxLandscapeH = (dims.w - 1.1) * pxPerIn;
+    const maxPortraitH = (dims.h - 1.0) * pxPerIn;
+    const maxLandscapeH = (dims.w - 0.95) * pxPerIn;
+    const maxLandscapeW = (dims.h - 0.8) * pxPerIn * 0.85;
     const adjusted = [];
+
+    packPortalEndorseCardsForPaper(printArea, maxPortraitH, paper);
+    printArea.querySelectorAll(".report-portal-endorse-pack").forEach(el => adjusted.push(el));
 
     printArea.querySelectorAll(".report-landscape-page").forEach(el => {
         el.style.zoom = "";
-        const h = el.scrollHeight;
-        if (h > maxLandscapeH) {
-            const scale = Math.max(0.72, Math.min(0.98, maxLandscapeH / h));
-            el.style.zoom = scale.toFixed(3);
+        const tbl = el.querySelector(".report-summary-table");
+        const contentW = Math.max(el.scrollWidth || 0, tbl ? tbl.scrollWidth : 0);
+        const contentH = el.scrollHeight || 0;
+        const scaleW = contentW > maxLandscapeW ? (maxLandscapeW / contentW) : 1;
+        const scaleH = contentH > maxLandscapeH ? (maxLandscapeH / contentH) : 1;
+        const scale = Math.min(scaleW, scaleH);
+        if (scale < 0.995) {
+            el.style.zoom = Math.max(0.55, Math.min(0.98, scale)).toFixed(3);
             adjusted.push(el);
         }
     });
 
-    printArea.querySelectorAll(".report-chart-card.report-page-break, .report-signatories-block").forEach(el => {
+    printArea.querySelectorAll(".report-first-page, .report-group-page, .report-group-table-card, .report-chart-card.report-page-break").forEach(el => {
         el.style.zoom = "";
         const h = el.scrollHeight;
         if (h > maxPortraitH) {
-            const scale = Math.max(0.74, Math.min(0.98, maxPortraitH / h));
+            const minScale = el.classList.contains('report-first-page') ? 0.58 : 0.68;
+            const scale = Math.max(minScale, Math.min(0.98, maxPortraitH / h));
             el.style.zoom = scale.toFixed(3);
             adjusted.push(el);
         }
@@ -1156,12 +1220,8 @@ function printReportDocument() {
     const previewModal = document.getElementById("endorsePreviewModal");
     if (target && sourceRoot) {
         const clonedRoot = sourceRoot.cloneNode(true);
-        const landscapePages = Array.from(clonedRoot.querySelectorAll(".report-landscape-page"));
-        landscapePages.forEach(lp => lp.parentNode && lp.parentNode.removeChild(lp));
-
-        const fullReportHtml = `<div class="report-a4-page">${clonedRoot.innerHTML}</div>` + landscapePages.map(lp => lp.outerHTML).join("");
-        target.className = "w-full max-w-[1240px]";
-        target.innerHTML = fullReportHtml;
+        target.className = "w-full max-w-[1280px] space-y-6";
+        target.innerHTML = clonedRoot.innerHTML;
     }
     setEndorsementEditState(false);
     if (previewModal) {
@@ -5427,10 +5487,10 @@ function buildPortalCategoryPieChartHtml(topConcernsList, totalCount) {
 
     const svgPie = buildSvgPieChartMarkup(segments, sumTop10, `TOP ${items.length}`, 168);
     const legendHtml = segments.map((s, idx) => `
-        <div class="flex items-center justify-between gap-2 py-1 border-b border-slate-100 text-[11px]">
+        <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 text-[11px] leading-snug">
             <div class="flex items-center gap-2 min-w-0">
                 <span class="w-3 h-3 rounded-sm shrink-0" style="background:${s.color};"></span>
-                <span class="font-semibold text-slate-900 truncate" title="${escapeHtml(s.concern)}">${idx + 1}. ${escapeHtml(s.concern)}</span>
+                <span class="font-semibold text-slate-900 whitespace-normal leading-snug py-0.5" title="${escapeHtml(s.concern)}">${idx + 1}. ${escapeHtml(s.concern)}</span>
             </div>
             <span class="font-mono font-bold text-slate-800 shrink-0">${s.count} (${s.shareOfTop10}%)</span>
         </div>
@@ -5651,10 +5711,10 @@ function buildPortalDistributionChartsHtml(portalStatusRows) {
     }).join("");
 
     const pieLegendHtml = pieSegments.map(s => `
-        <div class="flex items-center justify-between gap-2 py-1 border-b border-slate-100 text-[11px]">
+        <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 text-[11px] leading-snug">
             <div class="flex items-center gap-2 min-w-0">
                 <span class="w-3 h-3 rounded-sm shrink-0" style="background:${s.color};"></span>
-                <span class="font-semibold text-slate-900 truncate">${escapeHtml(s.portal)}</span>
+                <span class="font-semibold text-slate-900 whitespace-normal leading-snug py-0.5">${escapeHtml(s.portal)}</span>
             </div>
             <span class="font-mono font-bold text-slate-800 shrink-0">${s.ack} (${s.pct}%)</span>
         </div>
@@ -5957,7 +6017,8 @@ function generateReport() {
     const groupCardsHtml = groupChunks.map((chunk, chunkIdx) => {
         const pageSuffix = groupChunks.length > 1 ? ` — Page ${chunkIdx + 1} of ${groupChunks.length}` : '';
         return `
-            <div class="report-chart-card report-page-break space-y-2">
+            <div class="report-a4-page report-group-page report-page-break">
+            <div class="report-chart-card report-group-table-card space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                     <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">Concern Categories by Group (${escapeHtml(filterGroup || 'All Groups')})${escapeHtml(pageSuffix)}</h4>
                     ${chunkIdx === 0 ? `
@@ -5980,6 +6041,7 @@ function generateReport() {
                         <tbody>${chunk.rowsHtml}</tbody>
                     </table>
                 </div>
+            </div>
             </div>
         `;
     }).join('');
@@ -6037,7 +6099,7 @@ function generateReport() {
 
     const masterTotalRowHtml = `
         <tr class="report-total-row">
-            <td colspan="2">TOTAL ALL CONCERNS TALLY (BY CATEGORY &amp; PORTAL)</td>
+            <td colspan="2">GRAND TOTAL</td>
             ${masterPortals.length > 0
                 ? masterPortals.map(p => `<td class="text-center font-mono">${allConcernsPortalTotals[p] || 0}</td>`).join('')
                 : `<td class="text-center font-mono">0</td>`}
@@ -6060,9 +6122,36 @@ function generateReport() {
         }
     }
 
+    const preparedByOfficers = getSelectedPreparedBySignatories();
+    const baseSigList = ensureReportSignatoriesConfigured();
+    const sigList = [
+        ...preparedByOfficers.map(off => ({
+            blockLabel: "Prepared By",
+            name: off.name,
+            designation: off.designation
+        })),
+        ...baseSigList.filter(s => String(s.blockLabel || "").toLowerCase() !== "prepared by")
+    ];
+    const sigColsClass = sigList.length <= 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : (sigList.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3");
+    const signatoriesBlockHtml = sigList.map(sig => `
+        <div class="text-center border border-slate-200 rounded-lg p-3 bg-slate-50/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-8 text-left">${escapeHtml(sig.blockLabel || "Signatory")}:</p>
+            <p class="font-extrabold text-xs uppercase text-slate-900 border-t border-slate-400 pt-1.5">${escapeHtml(sig.name || "")}</p>
+            <p class="text-[11px] text-slate-700 mt-0.5">${escapeHtml(sig.designation || "")}</p>
+        </div>
+    `).join("");
+
     const masterLandscapePagesHtml = masterChunks.map((chunk, chunkIdx) => {
         const pageLabel = `SUMMARY OF ISSUES/CONCERNS AND OTHER VARIABLES RECEIVED`;
         const pageCountLabel = masterChunks.length > 1 ? `Page ${chunkIdx + 1} of ${masterChunks.length}` : `Page 1 of 1`;
+        const lastPageSigHtml = chunk.isLast ? `
+                <div class="report-signatories-block pt-4 mt-3 border-t border-slate-300 mx-auto w-full flex justify-center">
+                    <div class="grid ${sigColsClass} gap-4 w-full max-w-4xl mx-auto justify-center">
+                        ${signatoriesBlockHtml}
+                    </div>
+                </div>` : '';
         return `
             <div class="report-a4-page report-landscape-page report-page-break space-y-2">
                 <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
@@ -6076,7 +6165,7 @@ function generateReport() {
                     <table class="report-summary-table">
                         <thead>
                             <tr>
-                                <th class="w-10 text-center">#</th>
+                                <th class="w-8 text-center">#</th>
                                 <th>${escapeHtml(rc.colCatName)}</th>
                                 ${portalHeaderCellsHtml}
                                 <th class="text-center">${escapeHtml(rc.colCatTotal)}</th>
@@ -6085,6 +6174,7 @@ function generateReport() {
                         <tbody>${chunk.rowsHtml}</tbody>
                     </table>
                 </div>
+                ${lastPageSigHtml}
             </div>
         `;
     }).join('');
@@ -6240,26 +6330,7 @@ function generateReport() {
         `
         : `<tr><td colspan="5" class="text-center text-slate-500 italic">No CO office endorsements recorded in this period.</td></tr>`;
 
-    const preparedByOfficers = getSelectedPreparedBySignatories();
-    const baseSigList = ensureReportSignatoriesConfigured();
-    const sigList = [
-        ...preparedByOfficers.map(off => ({
-            blockLabel: "Prepared By",
-            name: off.name,
-            designation: off.designation
-        })),
-        ...baseSigList.filter(s => String(s.blockLabel || "").toLowerCase() !== "prepared by")
-    ];
-    const sigColsClass = sigList.length <= 2
-        ? "grid-cols-1 sm:grid-cols-2"
-        : (sigList.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3");
-    const signatoriesBlockHtml = sigList.map(sig => `
-        <div class="text-center border border-slate-200 rounded-lg p-3 bg-slate-50/60">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-8 text-left">${escapeHtml(sig.blockLabel || "Signatory")}:</p>
-            <p class="font-extrabold text-xs uppercase text-slate-900 border-t border-slate-400 pt-1.5">${escapeHtml(sig.name || "")}</p>
-            <p class="text-[11px] text-slate-700 mt-0.5">${escapeHtml(sig.designation || "")}</p>
-        </div>
-    `).join("");
+
 
     const cfg = AppState.settings.reportConfig || {};
     const headerHtml = buildReportPageHeaderHtml(cfg, startISO, endISO, overallEfficiency, resolvedCount, totalReceived, cfg.title || "EXECUTIVE RESOLUTION & PORTAL PERFORMANCE REPORT");
@@ -6270,50 +6341,54 @@ function generateReport() {
     if (!docEl) return;
 
     docEl.innerHTML = `
-        ${headerHtml}
+        <div class="report-a4-page report-first-page space-y-3">
+            ${headerHtml}
 
-        <div class="report-kpi-grid grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div class="border border-slate-300 rounded-lg p-3 bg-slate-50">
-                <p class="text-[10px] font-bold uppercase text-slate-500">Total Records</p>
-                <p class="text-xl font-extrabold text-slate-900 font-mono mt-0.5">${totalReceived}</p>
-            </div>
-            <div class="border border-emerald-300 rounded-lg p-3 bg-emerald-50/60">
-                <p class="text-[10px] font-bold uppercase text-emerald-700">Resolved / Closed</p>
-                <p class="text-xl font-extrabold text-emerald-800 font-mono mt-0.5">${resolvedCount}</p>
-            </div>
-            <div class="border border-rose-300 rounded-lg p-3 bg-rose-50/60">
-                <p class="text-[10px] font-bold uppercase text-rose-700">Pending</p>
-                <p class="text-xl font-extrabold text-rose-800 font-mono mt-0.5">${pendingCount}</p>
-            </div>
-            <div class="border border-blue-300 rounded-lg p-3 bg-blue-50/60">
-                <p class="text-[10px] font-bold uppercase text-blue-700">Resolution Rate</p>
-                <p class="text-xl font-extrabold text-blue-900 font-mono mt-0.5">${overallEfficiency}%</p>
-            </div>
-        </div>
-
-        <!-- 1. TOP 10 CONCERN CATEGORIES (TALLIED BY CATEGORY & STATUS) -->
-        <div class="report-chart-card space-y-3">
-            <h4 class="report-chart-title">${escapeHtml(rc.hdrTop10)}</h4>
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                <div class="lg:col-span-6 overflow-x-auto">
-                    <table class="report-summary-table">
-                        <thead>
-                            <tr>
-                                <th class="w-14 text-center">${escapeHtml(rc.colTopRank)}</th>
-                                <th>${escapeHtml(rc.colTopConcern)}</th>
-                                <th class="w-28 text-right">${escapeHtml(rc.colTopCount)}</th>
-                            </tr>
-                        </thead>
-                        <tbody>${top10RowsHtml}</tbody>
-                    </table>
+            <div class="report-kpi-grid grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="border border-slate-300 rounded-lg p-3 bg-slate-50">
+                    <p class="text-[10px] font-bold uppercase text-slate-500">Total Records</p>
+                    <p class="text-xl font-extrabold text-slate-900 font-mono mt-0.5">${totalReceived}</p>
                 </div>
-                <div class="lg:col-span-6 space-y-3">
-                    ${pieHtml}
-                    <div class="border-t border-slate-200 pt-2">
-                        <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">Top 10 Concerns Bar Distribution</p>
-                        ${top10BarHtml}
+                <div class="border border-emerald-300 rounded-lg p-3 bg-emerald-50/60">
+                    <p class="text-[10px] font-bold uppercase text-emerald-700">Resolved / Closed</p>
+                    <p class="text-xl font-extrabold text-emerald-800 font-mono mt-0.5">${resolvedCount}</p>
+                </div>
+                <div class="border border-rose-300 rounded-lg p-3 bg-rose-50/60">
+                    <p class="text-[10px] font-bold uppercase text-rose-700">Pending</p>
+                    <p class="text-xl font-extrabold text-rose-800 font-mono mt-0.5">${pendingCount}</p>
+                </div>
+                <div class="border border-blue-300 rounded-lg p-3 bg-blue-50/60">
+                    <p class="text-[10px] font-bold uppercase text-blue-700">Resolution Rate</p>
+                    <p class="text-xl font-extrabold text-blue-900 font-mono mt-0.5">${overallEfficiency}%</p>
+                </div>
+            </div>
+
+            <!-- 1. TOP 10 CONCERN CATEGORIES (FIRST PAGE BELOW HEADER & KPIS) -->
+            <div class="report-chart-card space-y-3">
+                <h4 class="report-chart-title">${escapeHtml(rc.hdrTop10)}</h4>
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                    <div class="lg:col-span-6 overflow-x-auto">
+                        <table class="report-summary-table">
+                            <thead>
+                                <tr>
+                                    <th class="w-14 text-center">${escapeHtml(rc.colTopRank)}</th>
+                                    <th>${escapeHtml(rc.colTopConcern)}</th>
+                                    <th class="w-28 text-right">${escapeHtml(rc.colTopCount)}</th>
+                                </tr>
+                            </thead>
+                            <tbody>${top10RowsHtml}</tbody>
+                        </table>
+                    </div>
+                    <div class="lg:col-span-6 space-y-2">
+                        ${pieHtml}
                     </div>
                 </div>
+            </div>
+
+            <!-- 1B. TOP 10 CONCERNS BAR DISTRIBUTION (PAGE 1 BELOW TOP 10 CONCERNS) -->
+            <div class="report-chart-card space-y-2">
+                <h4 class="report-chart-title">TOP 10 CONCERNS BAR DISTRIBUTION</h4>
+                ${top10BarHtml}
             </div>
         </div>
 
@@ -6321,7 +6396,7 @@ function generateReport() {
         ${groupCardsHtml}
 
         <!-- 3. PORTAL STATUS SUMMARY -->
-        <div class="report-chart-card report-page-break space-y-2">
+        <div class="report-chart-card report-portal-endorse-card report-page-break space-y-2">
             <h4 class="report-chart-title">${escapeHtml(rc.hdrPortalStatus)}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
@@ -6340,13 +6415,13 @@ function generateReport() {
         </div>
 
         <!-- 3B. PORTAL DISTRIBUTION (PIE & BAR CHARTS) -->
-        <div class="report-chart-card space-y-2">
+        <div class="report-chart-card report-portal-endorse-card space-y-2">
             <h4 class="report-chart-title">Portal Distribution (Pie &amp; Bar Charts)</h4>
             ${portalChartsHtml}
         </div>
 
         <!-- 4. REGIONAL BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
-        <div class="report-chart-card report-page-break space-y-2">
+        <div class="report-chart-card report-portal-endorse-card report-page-break space-y-2">
             <h4 class="report-chart-title">${escapeHtml(rc.hdrRegionalEndorsed)}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
@@ -6365,13 +6440,13 @@ function generateReport() {
         </div>
 
         <!-- 4B. CO OFFICES BREAKDOWN TABLE (ENDORSED, PENDING, RESOLVED, RESOLUTION RATE) -->
-        <div class="report-chart-card space-y-2">
+        <div class="report-chart-card report-portal-endorse-card space-y-2">
             <h4 class="report-chart-title">${escapeHtml(rc.hdrCoEndorsed || "TOTAL CONCERNS ENDORSED TO CENTRAL OFFICE")}</h4>
             <div class="overflow-x-auto">
                 <table class="report-summary-table">
                     <thead>
                         <tr>
-                            <th>${escapeHtml(rc.colCoOffice || "CO OFFICE")}</th>
+                            <th>${escapeHtml(rc.colCoOffice || "OFFICE")}</th>
                             <th class="text-center">ENDORSED</th>
                             <th class="text-center">PENDING</th>
                             <th class="text-center">RESOLVED</th>
@@ -6386,13 +6461,9 @@ function generateReport() {
         <!-- 5. MASTER LIST OF CONCERNS & TALLY PER PORTAL (LANDSCAPE PAGINATED) -->
         ${masterLandscapePagesHtml}
 
-        <!-- 6. SIGNATORIES BLOCK AT THE END -->
-        <div class="report-signatories-block pt-6 mt-4 border-t border-slate-200">
-            <div class="grid ${sigColsClass} gap-4">
-                ${signatoriesBlockHtml}
-            </div>
-        </div>
+
     `;
+    try { autoFitReportPagesForPrint(docEl); } catch (e) {}
 }
 function exportReportCSV() {
     if (!canUserGenerateReports()) return;
@@ -10452,3 +10523,129 @@ document.addEventListener('keydown', function(e) {
         openQuickSearchModal();
     }
 });
+
+
+async function exportReportToPdfDirect(btnEl) {
+    if (!canUserGenerateReports()) return;
+    const docEl = document.getElementById("printableReportDocument");
+    if (!docEl || !docEl.innerHTML.trim()) generateReport();
+
+    if (typeof window.html2canvas !== "function" || !window.jspdf || !window.jspdf.jsPDF) {
+        showToast("PDF library not loaded yet. Using browser Print dialog instead.", "warning");
+        printReportDocument();
+        return;
+    }
+
+    const origText = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = "⏳ Generating PDF...";
+    }
+
+    try {
+        const paper = getSelectedReportPaperSize();
+        const dimsIn = {
+            letter: { w: 8.5, h: 11 },
+            long: { w: 8.5, h: 13 },
+            legal: { w: 8.5, h: 14 },
+            a4: { w: 8.27, h: 11.69 },
+            a3: { w: 11.69, h: 16.54 }
+        }[paper] || { w: 8.5, h: 11 };
+
+        // Clone into an offscreen clean light container so each logical page renders sharply
+        const host = document.createElement("div");
+        host.style.position = "fixed";
+        host.style.left = "-99999px";
+        host.style.top = "0";
+        host.style.width = "1280px";
+        host.style.background = "#ffffff";
+        host.style.padding = "0";
+        host.style.zIndex = "-1";
+        document.body.appendChild(host);
+
+        const cloned = docEl.cloneNode(true);
+        host.appendChild(cloned);
+        try { autoFitReportPagesForPrint(cloned); } catch (e) {}
+
+        // Collect each separate .report-a4-page in exact reading order
+        const pageElements = Array.from(cloned.children).filter(child =>
+            child.classList.contains("report-a4-page") ||
+            child.classList.contains("report-landscape-page") ||
+            child.classList.contains("report-portal-endorse-pack")
+        );
+
+        const { jsPDF } = window.jspdf;
+        let pdf = null;
+
+        for (let i = 0; i < pageElements.length; i++) {
+            const el = pageElements[i];
+            const isLandscape = el.classList.contains("report-landscape-page");
+            const orientation = isLandscape ? "l" : "p";
+            const pageW = isLandscape ? dimsIn.h : dimsIn.w;
+            const pageH = isLandscape ? dimsIn.w : dimsIn.h;
+
+            // Ensure pure white background & centered layout during capture
+            const prevBg = el.style.background;
+            const prevZoom = el.style.zoom;
+            el.style.background = "#ffffff";
+            el.style.zoom = "1";
+            if (isLandscape) {
+                el.style.width = "1120px";
+                el.style.maxWidth = "1120px";
+            } else {
+                el.style.width = "840px";
+                el.style.maxWidth = "840px";
+            }
+
+            const canvas = await window.html2canvas(el, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: "#ffffff",
+                logging: false
+            });
+
+            el.style.background = prevBg;
+            el.style.zoom = prevZoom;
+
+            if (!pdf) {
+                pdf = new jsPDF({ orientation, unit: "in", format: [pageW, pageH] });
+            } else {
+                pdf.addPage([pageW, pageH], orientation);
+            }
+
+            const marginIn = 0.35;
+            const availW = isLandscape ? pageW * 0.86 : (pageW - marginIn * 2);
+            const availH = pageH - marginIn * 2;
+            const imgRatio = canvas.width / canvas.height;
+            let drawW = availW;
+            let drawH = drawW / imgRatio;
+            if (drawH > availH) {
+                drawH = availH;
+                drawW = drawH * imgRatio;
+            }
+            const x = (pageW - drawW) / 2;
+            const y = marginIn;
+            const imgData = canvas.toDataURL("image/png");
+            pdf.addImage(imgData, "PNG", x, y, drawW, drawH, undefined, "FAST");
+        }
+
+        host.remove();
+
+        if (pdf) {
+            const rawStart = document.getElementById("repStartDate")?.value || "report";
+            const rawEnd = document.getElementById("repEndDate")?.value || "";
+            const fname = `LTO_Konek_Report_${rawStart.replace(/[^\w-]+/g, "_")}${rawEnd ? "_to_" + rawEnd.replace(/[^\w-]+/g, "_") : ""}.pdf`;
+            pdf.save(fname);
+            showToast("Print-ready PDF downloaded!", "success");
+        }
+    } catch (err) {
+        console.error("PDF export failed:", err);
+        showToast("Could not generate PDF directly. Opening Print dialog instead.", "warning");
+        printReportDocument();
+    } finally {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = origText;
+        }
+    }
+}

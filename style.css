@@ -133,7 +133,11 @@ body.light-mode .glass-panel {
     box-shadow: 0 10px 30px rgba(2, 6, 23, 0.25);
 }
 
-.report-chart-card {
+.report-first-page {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+    .report-chart-card {
     border: 1px solid #cbd5e1;
     border-radius: 10px;
     padding: 14px;
@@ -182,19 +186,21 @@ body.light-mode .glass-panel {
 
 .report-bar-row {
     display: grid;
-    grid-template-columns: 150px 1fr 88px;
+    grid-template-columns: 240px 1fr 92px;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     font-size: 10.5px;
-    margin-bottom: 6px;
+    line-height: 1.35;
+    margin-bottom: 7px;
 }
 
 .report-bar-label {
     font-weight: 700;
     color: #1e293b;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow: visible;
+    line-height: 1.35;
+    padding: 2px 0;
 }
 
 .report-bar-track {
@@ -261,44 +267,75 @@ body.light-mode .glass-panel {
         break-before: page !important;
         page-break-after: always !important;
         break-after: page !important;
-        width: 78% !important;
-        max-width: 78% !important;
-        margin: 6mm auto 0 auto !important;
+        width: 85% !important;
+        max-width: 85% !important;
+        margin: 4mm auto 0 auto !important;
         box-shadow: none !important;
         border-radius: 0 !important;
-        padding: 5mm 6mm !important;
+        padding: 4mm 5mm !important;
         box-sizing: border-box;
         break-inside: avoid !important;
         page-break-inside: avoid !important;
     }
+    .report-landscape-page .overflow-x-auto {
+        overflow: visible !important;
+    }
+    .report-landscape-page .report-summary-table {
+        width: 100% !important;
+        table-layout: auto !important;
+    }
     .report-landscape-page .report-summary-table th,
     .report-landscape-page .report-summary-table td {
-        padding: 4px 6px !important;
-        font-size: 9.5px !important;
+        padding: 3px 5px !important;
+        font-size: 9px !important;
+        line-height: 1.2 !important;
     }
     .report-landscape-page .report-summary-table th {
-        white-space: nowrap;
+        white-space: normal !important;
+        word-break: keep-all !important;
+        overflow-wrap: normal !important;
     }
     .report-summary-table {
         width: 100% !important;
         table-layout: auto;
-        word-break: break-word;
+        word-break: keep-all;
+    overflow-wrap: normal;
     }
     .report-summary-table th,
     .report-summary-table td {
-        word-break: break-word;
+        word-break: keep-all;
+    overflow-wrap: normal;
     }
 }
 
 .report-landscape-page {
-    width: 78%;
-    max-width: 1000px;
+    width: 85%;
+    max-width: 1280px;
     margin: 0 auto;
     background: #ffffff;
     color: #0f172a;
     border-radius: 12px;
-    padding: 18px 20px;
+    padding: 16px 18px;
     box-shadow: 0 10px 30px rgba(2, 6, 23, 0.25);
+    box-sizing: border-box;
+}
+.report-landscape-page .overflow-x-auto {
+    overflow: visible;
+}
+.report-landscape-page .report-summary-table {
+    width: 100%;
+    table-layout: auto;
+}
+.report-landscape-page .report-summary-table th {
+    white-space: normal;
+    line-height: 1.15;
+    word-break: keep-all;
+    overflow-wrap: normal;
+}
+.report-portal-endorse-pack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 
 @page landscapePage {
@@ -339,3 +376,5 @@ body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerTitle {
 body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerMessage {
     color: #334155;
 }
+
+
