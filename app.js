@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v44";
+const APP_BUILD_VERSION = "20261203v45";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -10130,5 +10130,325 @@ document.addEventListener('keydown', (e) => {
             e.preventDefault();
             switchMainTab(tabMap[e.key]);
         }
+    }
+});
+
+
+// ============================================================
+// PORTABLE SEARCH BAR (Always-On-Top PiP / Pop-out + Ctrl+K)
+// ============================================================
+let portableSearchWinRef = null;
+
+function searchTicketsForPortableBar(query, statusFilter) {
+    const q = String(query || '').trim().toLowerCase();
+    const st = String(statusFilter || '').trim().toLowerCase();
+    const tickets = Array.isArray(AppState.tickets) ? AppState.tickets : [];
+    const results = [];
+    for (let i = 0; i < tickets.length; i++) {
+        const t = tickets[i];
+        if (st && String(t.status || '').trim().toLowerCase() !== st) continue;
+        if (q) {
+            const matched =
+                (t.referralNo && String(t.referralNo).toLowerCase().includes(q)) ||
+                (t.complainantName && String(t.complainantName).toLowerCase().includes(q)) ||
+                (t.category && String(t.category).toLowerCase().includes(q)) ||
+                (t.platform && String(t.platform).toLowerCase().includes(q)) ||
+                (t.status && String(t.status).toLowerCase().includes(q)) ||
+                (t.dateReceived && String(t.dateReceived).toLowerCase().includes(q)) ||
+                (t.ticketDetails && String(t.ticketDetails).toLowerCase().includes(q)) ||
+                (t.responseDetails && String(t.responseDetails).toLowerCase().includes(q)) ||
+                (t.remarks && String(t.remarks).toLowerCase().includes(q)) ||
+                (t.adminNo && String(t.adminNo).toLowerCase().includes(q)) ||
+                (t.extraData && Object.values(t.extraData).some(v => String(v).toLowerCase().includes(q)));
+            if (!matched) continue;
+        }
+        results.push({ ticket: t, origIndex: i });
+        if (results.length >= 40) break;
+    }
+    return results;
+}
+
+function copyTextInPortableDoc(doc, text, btnEl) {
+    const val = String(text || '');
+    if (!val) return;
+    const flash = () => {
+        if (!btnEl) return;
+        const orig = btnEl.textContent;
+        btnEl.textContent = '✓ Copied';
+        setTimeout(() => { btnEl.textContent = orig; }, 1200);
+    };
+    const win = doc.defaultView || window;
+    if (win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) {
+        win.navigator.clipboard.writeText(val).then(flash).catch(() => {
+            fallbackCopyPortable(doc, val);
+            flash();
+        });
+    } else {
+        fallbackCopyPortable(doc, val);
+        flash();
+    }
+}
+
+function fallbackCopyPortable(doc, val) {
+    const ta = doc.createElement('textarea');
+    ta.value = val;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    doc.body.appendChild(ta);
+    ta.select();
+    try { doc.execCommand('copy'); } catch (e) {}
+    ta.remove();
+}
+
+function renderPortableSearchListInto(containerEl, doc, query, statusFilter, onOpenCallback) {
+    if (!containerEl) return;
+    const matches = searchTicketsForPortableBar(query, statusFilter);
+    const totalCount = Array.isArray(AppState.tickets) ? AppState.tickets.length : 0;
+    const countEl = doc.getElementById('portableSearchCount');
+    if (countEl) countEl.textContent = `${matches.length} shown / ${totalCount} logs`;
+
+    if (matches.length === 0) {
+        containerEl.innerHTML = `<div class="ps-empty">No matching logs found. Try another keyword, ticket #, name, or category.</div>`;
+        return;
+    }
+
+    containerEl.innerHTML = '';
+    matches.forEach(({ ticket: t, origIndex }) => {
+        const isClosed = String(t.status || '').trim().toLowerCase() === 'closed';
+        const card = doc.createElement('div');
+        card.className = 'ps-card';
+
+        const topRow = doc.createElement('div');
+        topRow.className = 'ps-row';
+
+        const leftInfo = doc.createElement('div');
+        leftInfo.className = 'ps-left';
+        const refSpan = doc.createElement('span');
+        refSpan.className = 'ps-ref';
+        refSpan.textContent = t.referralNo || '(No Ticket #)';
+        const badge = doc.createElement('span');
+        badge.className = isClosed ? 'ps-badge ps-closed' : 'ps-badge ps-pending';
+        badge.textContent = t.status || 'Pending';
+        const platSpan = doc.createElement('span');
+        platSpan.className = 'ps-meta';
+        platSpan.textContent = `${t.platform || ''} • ${formatCleanDate(t.dateReceived) || ''}`;
+        leftInfo.appendChild(refSpan);
+        leftInfo.appendChild(badge);
+        leftInfo.appendChild(platSpan);
+
+        const actions = doc.createElement('div');
+        actions.className = 'ps-actions';
+
+        if (t.referralNo) {
+            const copyNumBtn = doc.createElement('button');
+            copyNumBtn.type = 'button';
+            copyNumBtn.className = 'ps-btn';
+            copyNumBtn.textContent = '📋 Copy #';
+            copyNumBtn.onclick = () => copyTextInPortableDoc(doc, t.referralNo, copyNumBtn);
+            actions.appendChild(copyNumBtn);
+        }
+        if (t.responseDetails) {
+            const copyRepBtn = doc.createElement('button');
+            copyRepBtn.type = 'button';
+            copyRepBtn.className = 'ps-btn';
+            copyRepBtn.textContent = '💬 Copy Reply';
+            copyRepBtn.onclick = () => copyTextInPortableDoc(doc, t.responseDetails, copyRepBtn);
+            actions.appendChild(copyRepBtn);
+        }
+        const openBtn = doc.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'ps-btn ps-btn-primary';
+        openBtn.textContent = '👁️ Open';
+        openBtn.onclick = () => {
+            try { window.focus(); } catch (e) {}
+            if (typeof switchMainTab === 'function') switchMainTab('logs');
+            if (typeof viewTicketDetails === 'function') viewTicketDetails(origIndex);
+            if (typeof onOpenCallback === 'function') onOpenCallback();
+        };
+        actions.appendChild(openBtn);
+
+        topRow.appendChild(leftInfo);
+        topRow.appendChild(actions);
+        card.appendChild(topRow);
+
+        const subLine = doc.createElement('div');
+        subLine.className = 'ps-sub';
+        subLine.textContent = `${t.complainantName || 'Unknown'} — ${t.category || 'Uncategorized'}${t.adminNo ? ' • ' + t.adminNo : ''}`;
+        card.appendChild(subLine);
+
+        const detailText = String(t.responseDetails || t.ticketDetails || '').trim();
+        if (detailText) {
+            const detLine = doc.createElement('div');
+            detLine.className = 'ps-detail';
+            detLine.textContent = detailText.length > 180 ? detailText.slice(0, 180) + '…' : detailText;
+            card.appendChild(detLine);
+        }
+
+        containerEl.appendChild(card);
+    });
+}
+
+async function openPortableSearchWindow() {
+    if (portableSearchWinRef && !portableSearchWinRef.closed) {
+        try { portableSearchWinRef.focus(); } catch (e) {}
+        return;
+    }
+
+    let win = null;
+    let isPiP = false;
+    if (window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function') {
+        try {
+            win = await window.documentPictureInPicture.requestWindow({ width: 480, height: 560 });
+            isPiP = true;
+        } catch (e) {
+            win = null;
+        }
+    }
+
+    if (!win) {
+        win = window.open('', 'LTO_KONEK_PORTABLE_SEARCH', 'width=480,height=580,resizable=yes,scrollbars=yes');
+    }
+
+    if (!win) {
+        showToast('Popup blocked. Please allow popups or use Ctrl+K for Quick Search.', 'warning');
+        return;
+    }
+
+    portableSearchWinRef = win;
+    const doc = win.document;
+    const sysName = (AppState.settings?.preferences?.systemName && !/^(?:LTO\s+)?PAT\/SMT(?:\s+Logs)?(?:\s+System)?$/i.test(AppState.settings.preferences.systemName))
+        ? AppState.settings.preferences.systemName
+        : 'LTO Konek';
+
+    doc.open();
+    doc.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtml(sysName)} — Portable Search</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { margin: 0; padding: 10px; background: #020617; color: #e2e8f0; display: flex; flex-direction: column; height: 100vh; gap: 8px; }
+  .ps-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ps-title { font-size: 13px; font-weight: 800; color: #38bdf8; }
+  .ps-count { font-size: 11px; color: #94a3b8; }
+  .ps-controls { display: flex; gap: 6px; }
+  .ps-input { flex: 1; background: #0f172a; border: 1px solid #334155; color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 12px; outline: none; }
+  .ps-input:focus { border-color: #38bdf8; }
+  .ps-select { background: #0f172a; border: 1px solid #334155; color: #e2e8f0; border-radius: 8px; padding: 6px 8px; font-size: 11px; outline: none; }
+  .ps-results { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+  .ps-card { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+  .ps-card:hover { border-color: #334155; }
+  .ps-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .ps-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ps-ref { font-family: ui-monospace, monospace; font-weight: 800; font-size: 12px; color: #fff; }
+  .ps-badge { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 999px; }
+  .ps-closed { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+  .ps-pending { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+  .ps-meta { font-size: 10px; color: #94a3b8; }
+  .ps-sub { font-size: 11px; font-weight: 600; color: #cbd5e1; }
+  .ps-detail { font-size: 11px; color: #94a3b8; line-height: 1.35; }
+  .ps-actions { display: flex; align-items: center; gap: 4px; }
+  .ps-btn { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 3px 7px; font-size: 10px; font-weight: 700; cursor: pointer; }
+  .ps-btn:hover { background: #334155; }
+  .ps-btn-primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+  .ps-btn-primary:hover { background: #0ea5e9; }
+  .ps-empty { text-align: center; padding: 28px 12px; color: #64748b; font-size: 12px; }
+</style>
+</head>
+<body>
+  <div class="ps-header">
+    <div>
+      <div class="ps-title">📌 ${escapeHtml(sysName)} — Portable Search ${isPiP ? '(Always on Top)' : ''}</div>
+      <div id="portableSearchCount" class="ps-count"></div>
+    </div>
+    <button type="button" id="portableSyncBtn" class="ps-btn">🔄 Sync</button>
+  </div>
+  <div class="ps-controls">
+    <input type="text" id="portableSearchInput" class="ps-input" placeholder="Search ticket #, name, category, details, reply..." autofocus />
+    <select id="portableStatusSelect" class="ps-select">
+      <option value="">All</option>
+      <option value="Pending">Pending</option>
+      <option value="Closed">Closed</option>
+    </select>
+  </div>
+  <div id="portableSearchResults" class="ps-results"></div>
+</body>
+</html>`);
+    doc.close();
+
+    const inp = doc.getElementById('portableSearchInput');
+    const sel = doc.getElementById('portableStatusSelect');
+    const list = doc.getElementById('portableSearchResults');
+    const syncBtn = doc.getElementById('portableSyncBtn');
+
+    const refresh = () => renderPortableSearchListInto(list, doc, inp?.value || '', sel?.value || '');
+    if (inp) {
+        inp.addEventListener('input', refresh);
+        setTimeout(() => { try { inp.focus(); } catch (e) {} }, 80);
+    }
+    if (sel) sel.addEventListener('change', refresh);
+    if (syncBtn) {
+        syncBtn.addEventListener('click', async () => {
+            syncBtn.textContent = '⏳ Syncing...';
+            try {
+                if (typeof fetchAllCloudData === 'function') await fetchAllCloudData();
+            } catch (e) {}
+            syncBtn.textContent = '🔄 Sync';
+            refresh();
+        });
+    }
+    refresh();
+}
+
+function openQuickSearchModal() {
+    const modal = document.getElementById('quickSearchModal');
+    if (!modal) return;
+    modal.classList.add('active');
+    renderQuickSearchModalResults();
+    const inp = document.getElementById('quickSearchModalInput');
+    if (inp) setTimeout(() => inp.focus(), 40);
+}
+
+function closeQuickSearchModal() {
+    const modal = document.getElementById('quickSearchModal');
+    if (modal) modal.classList.remove('active');
+}
+
+function renderQuickSearchModalResults() {
+    const list = document.getElementById('quickSearchModalResults');
+    const q = document.getElementById('quickSearchModalInput')?.value || '';
+    const st = document.getElementById('quickSearchModalStatus')?.value || '';
+    if (!list) return;
+    const matches = searchTicketsForPortableBar(q, st);
+    if (matches.length === 0) {
+        list.innerHTML = `<div class="text-center py-8 text-slate-400 text-xs">No matching logs found.</div>`;
+        return;
+    }
+    list.innerHTML = matches.map(({ ticket: t, origIndex }) => {
+        const isClosed = String(t.status || '').trim().toLowerCase() === 'closed';
+        const snippet = String(t.responseDetails || t.ticketDetails || '').trim();
+        return `<div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-mono font-extrabold text-white text-xs">${escapeHtml(t.referralNo || '(No Ticket #)')}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${isClosed ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/50' : 'bg-amber-950 text-amber-300 border border-amber-700/50'}">${escapeHtml(t.status || 'Pending')}</span>
+                    <span class="text-[11px] text-slate-400">${escapeHtml(t.platform || '')} • ${escapeHtml(formatCleanDate(t.dateReceived) || '')}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    ${t.referralNo ? `<button type="button" onclick="copyTextInPortableDoc(document, '${escapeHtml(String(t.referralNo)).replace(/'/g, "\\'")}', this)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-[10px] font-bold cursor-pointer">📋 Copy #</button>` : ''}
+                    <button type="button" onclick="closeQuickSearchModal(); switchMainTab('logs'); viewTicketDetails(${origIndex});" class="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold cursor-pointer">👁️ Open</button>
+                </div>
+            </div>
+            <div class="text-[11px] font-semibold text-slate-300">${escapeHtml(t.complainantName || 'Unknown')} — ${escapeHtml(t.category || 'Uncategorized')}</div>
+            ${snippet ? `<div class="text-[11px] text-slate-400 line-clamp-2">${escapeHtml(snippet)}</div>` : ''}
+        </div>`;
+    }).join('');
+}
+
+document.addEventListener('keydown', function(e) {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+        e.preventDefault();
+        openQuickSearchModal();
     }
 });
