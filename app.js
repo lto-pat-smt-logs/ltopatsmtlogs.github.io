@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v67";
+const APP_BUILD_VERSION = "20261203v69";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -4706,6 +4706,96 @@ async function propagateCategoryRenameAcrossSystem(oldCategoryName, newCategoryN
     return updatedCount;
 }
 
+async function propagateSettingRenameAcrossLogs(settingType, oldValue, newValue) {
+    const oldClean = String(oldValue || '').trim();
+    const newClean = String(newValue || '').trim();
+    if (!oldClean || !newClean || oldClean === newClean) return 0;
+
+    const fieldMap = {
+        ticketTypes: 'ticketType',
+        platforms: 'platform',
+        actionsTaken: 'actionTaken'
+    };
+    const ticketField = fieldMap[settingType];
+    if (!ticketField) return 0;
+
+    let updatedCount = 0;
+    const oldLower = oldClean.toLowerCase();
+    const modifiedTickets = [];
+
+    (AppState.tickets || []).forEach((t, idx) => {
+        if (String(t[ticketField] || '').trim().toLowerCase() === oldLower) {
+            t[ticketField] = newClean;
+            updatedCount++;
+            modifiedTickets.push({ ticket: t, idx });
+        }
+    });
+
+    if (updatedCount > 0) {
+        saveStorage();
+        renderTable();
+        updateKPIs();
+        for (const item of modifiedTickets) {
+            const targetRow = item.ticket.rowIndex || (item.idx + 2);
+            enqueuePendingTicketSync(item.ticket, true, targetRow);
+        }
+        flushPendingSyncQueue(true);
+    }
+    return updatedCount;
+}
+
+async function syncCurrentTicketClassificationsToOldLogs() {
+    if (!isSuperAdmin() && !isAdminTL()) {
+        showSystemAlert("Access Restricted", "Only Super Admin or AdminTL can bulk-update existing ticket classifications.", "🔒");
+        return;
+    }
+    const configured = Array.isArray(AppState.settings?.ticketTypes) ? AppState.settings.ticketTypes : [];
+    if (!configured.length) return;
+
+    const findConfiguredByPrefix = (prefixLower) =>
+        configured.find(c => String(c || '').trim().toLowerCase().startsWith(prefixLower)) || "";
+
+    const targetSimple = findConfiguredByPrefix("simple");
+    const targetComplex = findConfiguredByPrefix("complex");
+    const targetHighTech = findConfiguredByPrefix("highly technical");
+
+    let updatedCount = 0;
+    const modifiedTickets = [];
+
+    (AppState.tickets || []).forEach((t, idx) => {
+        const curType = String(t.ticketType || '').trim();
+        const curLower = curType.toLowerCase();
+        let nextType = "";
+        if (targetSimple && curLower.startsWith("simple") && curType !== targetSimple) {
+            nextType = targetSimple;
+        } else if (targetComplex && curLower.startsWith("complex") && curType !== targetComplex) {
+            nextType = targetComplex;
+        } else if (targetHighTech && curLower.startsWith("highly technical") && curType !== targetHighTech) {
+            nextType = targetHighTech;
+        }
+        if (nextType) {
+            t.ticketType = nextType;
+            updatedCount++;
+            modifiedTickets.push({ ticket: t, idx });
+        }
+    });
+
+    if (updatedCount === 0) {
+        showToast("All existing ticket logs already match the current Ticket Classifications.");
+        return;
+    }
+
+    saveStorage();
+    renderTable();
+    updateKPIs();
+    for (const item of modifiedTickets) {
+        const targetRow = item.ticket.rowIndex || (item.idx + 2);
+        enqueuePendingTicketSync(item.ticket, true, targetRow);
+    }
+    flushPendingSyncQueue(false);
+    showToast(`Updated ${updatedCount} existing log(s) to the current Ticket Classifications & syncing to Google Sheets.`);
+}
+
 async function saveSettingItemForm(e) {
     e.preventDefault();
     ensureCategoryGroupsInitialized();
@@ -4718,9 +4808,17 @@ async function saveSettingItemForm(e) {
         const autoGen = document.getElementById('modalPlatformAutoGen').checked;
         const rawPrefix = document.getElementById('modalPlatformPrefix').value.trim();
         const prefix = rawPrefix || (autoGen ? "CPAO" : "");
+        const oldPlatObj = (index !== null && AppState.settings.platforms[index]) ? AppState.settings.platforms[index] : null;
+        const oldPlatName = oldPlatObj ? (typeof oldPlatObj === 'string' ? oldPlatObj : oldPlatObj.name) : "";
         const obj = { name, prefix, autoGen };
         if (index !== null) AppState.settings.platforms[index] = obj;
         else AppState.settings.platforms.push(obj);
+        if (oldPlatName && oldPlatName !== name) {
+            const updatedLogsCount = await propagateSettingRenameAcrossLogs('platforms', oldPlatName, name);
+            if (updatedLogsCount > 0) {
+                showToast(`Platform renamed & updated across ${updatedLogsCount} existing log(s).`);
+            }
+        }
     } else if (type === 'categories') {
         const chosenGroup = document.getElementById('modalCategoryGroup').value;
         const originalGroup = document.getElementById('modalOriginalCategoryGroup')?.value || chosenGroup;
@@ -4751,8 +4849,16 @@ async function saveSettingItemForm(e) {
         }
     } else {
         const val = document.getElementById('modalSettingValue').value.trim();
+        const oldVal = (index !== null && AppState.settings[type]) ? AppState.settings[type][index] : "";
         if (index !== null) AppState.settings[type][index] = val;
         else AppState.settings[type].push(val);
+        if (oldVal && oldVal !== val && (type === 'ticketTypes' || type === 'actionsTaken')) {
+            const updatedLogsCount = await propagateSettingRenameAcrossLogs(type, oldVal, val);
+            if (updatedLogsCount > 0) {
+                const label = type === 'ticketTypes' ? 'Ticket Classification' : 'Action Taken';
+                showToast(`${label} renamed & updated across ${updatedLogsCount} existing log(s).`);
+            }
+        }
     }
 
     persistLocalSettingsCache();
@@ -5815,7 +5921,7 @@ function populateReportFilterDropdowns() {
 
     if (grpSel) {
         const curGrp = grpSel.value;
-        grpSel.innerHTML = '<option value="">All Category Groups</option>';
+        grpSel.innerHTML = '<option value="">All Concern Category Groups</option>';
         CATEGORY_GROUPS.forEach(grp => {
             const opt = document.createElement('option');
             opt.value = grp;
@@ -6497,12 +6603,13 @@ function generateReport() {
         `;
     }).join('');
 
-    // 3. Master List of ALL Concerns & Tally per Saved Portal (O(N) lookup matrix, no ticket numbers)
+    // 3. Master List of Concerns & Tally per Saved Portal (respects selected Category Group & Platform filter)
     const masterConcernCounts = Object.create(null);
     const matrixCounts = Object.create(null);
+    const masterSourceLogs = (filterGroup || filterPlatUpper) ? filtered : periodAllLogs;
 
-    for (let i = 0; i < periodAllLogs.length; i++) {
-        const item = periodAllLogs[i];
+    for (let i = 0; i < masterSourceLogs.length; i++) {
+        const item = masterSourceLogs[i];
         const cKey = item.normCat.toLowerCase();
         masterConcernCounts[item.normCat] = (masterConcernCounts[item.normCat] || 0) + 1;
         const mKey = `${cKey}||${item.upperPlat}`;
@@ -6510,7 +6617,11 @@ function generateReport() {
     }
 
     const allConcernsList = Array.from(allConcernNamesSet)
-        .filter(c => c && !isTicketNumberOrId(c))
+        .filter(c => {
+            if (!c || isTicketNumberOrId(c)) return false;
+            if (filterGroup && getGroupFast(c) !== filterGroup) return false;
+            return true;
+        })
         .sort((a, b) => {
             const cA = masterConcernCounts[a] || 0;
             const cB = masterConcernCounts[b] || 0;
@@ -6608,7 +6719,7 @@ function generateReport() {
                 <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
                     <div>
                         <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">${escapeHtml(pageLabel)}</h4>
-                        <p class="text-[10px] text-slate-600 mt-0.5">Period: <span class="font-mono font-bold">${isoToMMDDYYYY(startISO)} — ${isoToMMDDYYYY(endISO)}</span> • Concern Category &amp; Portal Tally</p>
+                        <p class="text-[10px] text-slate-600 mt-0.5">Period: <span class="font-mono font-bold">${isoToMMDDYYYY(startISO)} — ${isoToMMDDYYYY(endISO)}</span>${filterGroup ? ` • Group: <strong>${escapeHtml(filterGroup)}</strong>` : ""} • Concern Category &amp; Portal Tally</p>
                     </div>
                     <span class="text-[10px] font-mono font-bold uppercase text-slate-600">${escapeHtml(pageCountLabel)}</span>
                 </div>

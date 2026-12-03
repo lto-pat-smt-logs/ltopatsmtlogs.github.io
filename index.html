@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261203v67" />
+<link rel="stylesheet" href="style.css?v=20261203v69" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -465,11 +465,8 @@
                 <input type="hidden" id="repEndDate" onchange="generateReport()" />
                 <input type="text" id="repEndDateDisplay" readonly onclick="openSystemDatePicker('repEndDate', this)" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white w-28 cursor-pointer" />
 
-                <select id="repFilterCategoryGroup" onchange="generateReport()" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
-                    <option value="">All Category Groups</option>
-                </select>
-                <select id="repFilterCategory" onchange="generateReport()" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
-                    <option value="">All Categories</option>
+                <select id="repFilterCategoryGroup" onchange="generateReport()" aria-label="Filter by Concern Categories Group" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-sky-300">
+                    <option value="">All Concern Category Groups</option>
                 </select>
                 <select id="repFilterPlatform" onchange="generateReport()" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
                     <option value="">All Platforms</option>
@@ -1159,9 +1156,12 @@
                 </div>
 
                 <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <div class="flex items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="text-xs font-bold text-white">Ticket Classifications</span>
-                        <input type="text" id="searchSettingsTicketTypes" oninput="renderSettingsTables()" placeholder="Filter types..." class="bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs text-white w-44 outline-none" />
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" onclick="syncCurrentTicketClassificationsToOldLogs()" title="Update older ticket logs to match current Ticket Classifications" class="px-2 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-[10px] font-bold cursor-pointer">🔄 Update Old Logs</button>
+                            <input type="text" id="searchSettingsTicketTypes" oninput="renderSettingsTables()" placeholder="Filter types..." class="bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs text-white w-36 outline-none" />
+                        </div>
                     </div>
                     <div class="overflow-x-auto max-h-52">
                         <table class="data-table">
@@ -1827,7 +1827,7 @@
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
 
-<script src="app.js?v=20261203v67"></script>
+<script src="app.js?v=20261203v69"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">
