@@ -272,7 +272,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                 const hasSuperSyncTrigger = remoteSuperTs > localSuperTs;
 
                 if ((!isAlreadySynced && localStorage.getItem(PENDING_KEY) !== '1') || hasSuperSyncTrigger) {
-                    if (btnText) btnText.textContent = hasSuperSyncTrigger ? 'Applying Super Sync...' : 'Syncing settings...';
+                    if (btnText) btnText.textContent = 'Syncing settings...';
                     const safeLocal = (localSettings && typeof localSettings === 'object') ? localSettings : {};
                     const mergedGroups = {};
                     const allGroupKeys = Array.from(new Set([
@@ -309,6 +309,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                     localStorage.removeItem(PENDING_KEY);
                 }
             }
+            if (btnText) btnText.textContent = 'Opening app...';
             sessionStorage.setItem('LTO_LOGIN_SETTINGS_SYNCED_AT', String(Date.now()));
         } catch (err) {
             console.warn('Pre-login settings sync check skipped:', err);
@@ -380,7 +381,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261203v70';
+    var CURRENT_LOGIN_BUILD = '20261204v78';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {

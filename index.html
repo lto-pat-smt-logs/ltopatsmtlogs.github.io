@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261203v70" />
+<link rel="stylesheet" href="style.css?v=20261204v78" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -116,6 +116,12 @@
         <div class="w-10 h-10 mx-auto border-4 border-sky-500/25 border-t-sky-400 rounded-full animate-spin"></div>
         <h2 id="appStartupSyncTitle" class="text-sm font-extrabold text-white tracking-tight">Checking Settings Sync...</h2>
         <p id="appStartupSyncMessage" class="text-xs text-slate-400 leading-relaxed">Verifying that your settings are synchronized with the cloud before loading the app.</p>
+        <div class="space-y-1.5 pt-1">
+            <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div id="appStartupSyncBar" class="h-full bg-sky-400 rounded-full transition-all duration-200" style="width: 5%;"></div>
+            </div>
+            <div id="appStartupSyncPercent" class="text-xs font-mono font-extrabold text-sky-400">5%</div>
+        </div>
     </div>
 </div>
 
@@ -165,9 +171,8 @@
             <button id="btnSyncNow" type="button" onclick="fetchAllCloudData()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
                 <span>🔄</span> <span>Sync Now</span>
             </button>
-
-            <button id="btnSuperSync" type="button" onclick="executeSuperAdminSuperSync()" style="display: none;" title="Super Sync: Push all settings to all accounts and trigger queued log sync on all admin PCs" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-400 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer">
-                <span>⚡</span> <span>Super Sync</span>
+            <button id="btnForceRefreshAll" type="button" onclick="executeSuperAdminForceRefreshAll()" style="display: none;" title="Force Refresh All Online Accounts: Reload every online user's browser to sync new features &amp; categories" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/60 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer">
+                <span>📡</span> <span>Force Refresh All</span>
             </button>
 
             <a id="btnOpenBackendSheet" href="https://docs.google.com/spreadsheets/d/1iZRRQhjPTGnXxBp9DsvEzB5BCkCLtBEMV3O2cuwy2ZU/edit?gid=481048906#gid=481048906" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 text-xs font-semibold transition flex items-center gap-1.5">
@@ -1827,7 +1832,7 @@
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
 
-<script src="app.js?v=20261203v70"></script>
+<script src="app.js?v=20261204v78"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">

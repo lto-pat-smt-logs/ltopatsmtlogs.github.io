@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261203v70";
+const APP_BUILD_VERSION = "20261204v78";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -12,6 +12,7 @@ const LAST_DEPLOYED_SCRIPT_URL_KEY = "LTO_DEPLOYED_SCRIPT_URL_V1";
 const PENDING_SYNC_QUEUE_KEY = "LTO_PENDING_SYNC_QUEUE_V1";
 const PENDING_SETTINGS_SYNC_KEY = "LTO_PENDING_SETTINGS_SYNC_KEY";
 const LAST_HANDLED_SUPER_SYNC_AT_KEY = "LTO_LAST_HANDLED_SUPER_SYNC_AT_V1";
+const LAST_HANDLED_FORCE_RELOAD_AT_KEY = "LTO_LAST_HANDLED_FORCE_RELOAD_AT_V1";
 
 const TIMER_24H_DURATION_MS = 24 * 60 * 60 * 1000;
 const TIMER_24H_CHECK_INTERVAL_MS = 60 * 1000;
@@ -935,7 +936,8 @@ function updateSyncStatusBadge(state = "synced", customLabel = "") {
 
     if (queueLen > 0 || state === "queued") {
         badge.className = "px-2.5 py-1.5 rounded-lg bg-slate-950 border border-amber-600/60 text-[11px] font-semibold text-amber-300";
-        badge.textContent = customLabel || `⏳ Cloud: Queued (${queueLen})`;
+        const defaultQueueLabel = queueLen > 0 ? `⏳ Cloud: Queued (${queueLen})` : "⏳ Cloud: Settings Queued";
+        badge.textContent = customLabel || defaultQueueLabel;
         return;
     }
 
@@ -1107,16 +1109,16 @@ function applyPrintPaperSize(paperKey) {
 function getSmartReportRowLimits(paperKey) {
     switch (String(paperKey || "letter").toLowerCase()) {
         case "a3":
-            return { groupRows: 40, masterRows: 28 };
+            return { groupRows: 40, masterRows: 14 };
         case "legal":
-            return { groupRows: 38, masterRows: 24 };
+            return { groupRows: 38, masterRows: 14 };
         case "long":
-            return { groupRows: 37, masterRows: 22 };
+            return { groupRows: 37, masterRows: 14 };
         case "a4":
-            return { groupRows: 36, masterRows: 21 };
+            return { groupRows: 36, masterRows: 13 };
         case "letter":
         default:
-            return { groupRows: 36, masterRows: 20 };
+            return { groupRows: 36, masterRows: 13 };
     }
 }
 
@@ -2484,8 +2486,8 @@ function updateUIPrivileges() {
     if (btnTemplate) btnTemplate.style.display = hasTemplateAccess ? 'flex' : 'none';
     if (btnUsers) btnUsers.style.display = hasUserAccess ? 'flex' : 'none';
     if (btnSettings) btnSettings.style.display = hasSettingsAccess ? 'flex' : 'none';
-    const btnSuperSync = document.getElementById('btnSuperSync');
-    if (btnSuperSync) btnSuperSync.style.display = isSuperAdmin() ? 'inline-flex' : 'none';
+    const btnForceRefreshAll = document.getElementById('btnForceRefreshAll');
+    if (btnForceRefreshAll) btnForceRefreshAll.style.display = isSuperAdmin() ? 'inline-flex' : 'none';
 }
 
 function toggleGlobalResponderClipboard(enabled) {
@@ -2727,6 +2729,37 @@ async function flushPendingSyncQueue(silent = true) {
 
 async function handleIncomingSuperSyncIfNeeded(cloudSettings) {
     if (!cloudSettings || typeof cloudSettings !== "object") return false;
+
+    const remoteForceReloadTs = Number(cloudSettings._forceReloadAt || 0);
+    const localForceReloadTs = Number(localStorage.getItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY) || 0);
+    if (remoteForceReloadTs > localForceReloadTs) {
+        localStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, String(remoteForceReloadTs));
+        if (remoteForceReloadTs > Number(localStorage.getItem(LAST_HANDLED_SUPER_SYNC_AT_KEY) || 0)) {
+            localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(remoteForceReloadTs));
+        }
+        AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, true);
+        if (cloudSettings._settingsUpdatedAt) {
+            AppState.settings._settingsUpdatedAt = Number(cloudSettings._settingsUpdatedAt);
+            localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudSettings._settingsUpdatedAt));
+        }
+        setPendingSettingsSync(false);
+        persistLocalSettingsCache();
+        if (loadPendingSyncQueue().length > 0) {
+            try { await flushPendingSyncQueue(true); } catch (e) {}
+        }
+        showToast("📡 Force Refresh triggered — reloading to sync updates...");
+        setTimeout(() => {
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.set("v", String(remoteForceReloadTs));
+                window.location.replace(u.toString());
+            } catch (e) {
+                window.location.reload();
+            }
+        }, 700);
+        return true;
+    }
+
     const remoteSuperTs = Number(cloudSettings._superSyncRequestedAt || 0);
     if (!remoteSuperTs) return false;
     const localHandledTs = Number(localStorage.getItem(LAST_HANDLED_SUPER_SYNC_AT_KEY) || 0);
@@ -2753,11 +2786,10 @@ async function handleIncomingSuperSyncIfNeeded(cloudSettings) {
         await flushPendingSyncQueue(false);
     }
 
-    const byWho = String(cloudSettings._superSyncRequestedBy || "Super Admin").trim();
-    showToast(`⚡ Super Sync applied from ${byWho} — settings & queued logs synchronized!`);
+    showToast("⚡ Settings & queued logs synchronized!");
     showCloudSyncSuccessBanner(
-        "⚡ Super Sync Applied",
-        `All settings and local queued logs were synchronized per ${byWho}.`
+        "⚡ Sync Applied",
+        "All settings and local queued logs were synchronized."
     );
     return true;
 }
@@ -2789,7 +2821,7 @@ async function syncSharedCloudSettingsQuietly() {
                 const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
                 if (superSyncApplied || hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs)) {
                     if (!superSyncApplied) {
-                        AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, contentDiffers && cloudUpdatedAt === 0);
+                        AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, !hasPendingSettingsSync());
                     }
                     if (cloudSheetVal) {
                         AppState.settings.integrations.logsWorksheetName = cloudSheetVal;
@@ -3001,13 +3033,20 @@ async function checkAndApplyRemoteBuildUpdate() {
     } catch (e) {}
 }
 
-function setStartupSyncOverlay(visible, title = "", message = "") {
+function setStartupSyncOverlay(visible, title = "", message = "", pct = null) {
     const overlay = document.getElementById('appStartupSyncOverlay');
     if (!overlay) return;
     const titleEl = document.getElementById('appStartupSyncTitle');
     const msgEl = document.getElementById('appStartupSyncMessage');
+    const barEl = document.getElementById('appStartupSyncBar');
+    const pctEl = document.getElementById('appStartupSyncPercent');
     if (title && titleEl) titleEl.textContent = title;
     if (message && msgEl) msgEl.textContent = message;
+    if (pct !== null && pct !== undefined) {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+        if (barEl) barEl.style.width = `${clamped}%`;
+        if (pctEl) pctEl.textContent = `${clamped}%`;
+    }
     overlay.classList.toggle('hidden', !visible);
 }
 
@@ -3029,7 +3068,8 @@ async function ensureSettingsSyncedBeforeAppLoad() {
     setStartupSyncOverlay(
         true,
         "Checking Settings Sync...",
-        "Verifying that your settings are synchronized with the cloud before loading the app."
+        "Verifying that your settings are synchronized with the cloud before loading the app.",
+        15
     );
     try {
         const hadRawLocalSettings = !!localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -3038,7 +3078,8 @@ async function ensureSettingsSyncedBeforeAppLoad() {
                 setStartupSyncOverlay(
                     true,
                     "Syncing Settings...",
-                    "Uploading pending local settings to cloud before loading the app."
+                    "Uploading pending local settings to cloud before loading the app.",
+                    30
                 );
                 await saveAllSettingsToCloud(true);
             } else {
@@ -3085,9 +3126,10 @@ async function ensureSettingsSyncedBeforeAppLoad() {
                 setStartupSyncOverlay(
                     true,
                     isSuperSyncTriggered ? "Applying Super Sync..." : "Syncing Settings...",
-                    isSuperSyncTriggered ? "Applying Super Admin settings and preparing queued log sync..." : "Downloading latest settings from cloud before loading the app."
+                    isSuperSyncTriggered ? "Applying Super Admin settings and preparing queued log sync..." : "Downloading latest settings from cloud before loading the app.",
+                    55
                 );
-                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, isSuperSyncTriggered);
+                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, isSuperSyncTriggered || !hasPendingSettingsSync());
                 if (cloudLogsTab) {
                     AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
                 }
@@ -3132,6 +3174,7 @@ async function initSystem() {
 
     // Check if settings are synced (and sync if not) BEFORE loading the app UI
     await ensureSettingsSyncedBeforeAppLoad();
+    setStartupSyncOverlay(true, "Loading Workspace...", "Applying synced settings & preferences...", 80);
 
     applyThemeMode(getCurrentColorMode());
     applySystemBranding();
@@ -3181,17 +3224,26 @@ async function initSystem() {
     render24HourReminderBanner();
     renderEndorsementOverdueBanner();
     updateFollowupsBadgeAndView();
-    setStartupSyncOverlay(false);
-    updateSyncStatusBadge("syncing");
+    setStartupSyncOverlay(true, "Sync Ready", "Workspace loaded.", 100);
+    setTimeout(() => setStartupSyncOverlay(false), 120);
+    updateSyncStatusBadge("syncing", "🔄 Cloud: Syncing... 0%");
 
     (async () => {
         const syncStartedAt = performance.now();
         try {
+            let doneSteps = 0;
+            const totalSteps = 4;
+            const tickBgPct = () => {
+                doneSteps++;
+                const p = Math.min(99, Math.round((doneSteps / totalSteps) * 100));
+                updateSyncStatusBadge("syncing", `🔄 Cloud: Syncing... ${p}%`);
+            };
             await flushPendingSyncQueue(true);
+            tickBgPct();
             const [, logsOk] = await Promise.all([
-                fetchUsersFromCloud({ skipRender: true }),
-                fetchFromGoogleSheets({ skipRender: true }),
-                fetchOffDatesFromCloud({ skipRender: true })
+                fetchUsersFromCloud({ skipRender: true }).finally(tickBgPct),
+                fetchFromGoogleSheets({ skipRender: true }).finally(tickBgPct),
+                fetchOffDatesFromCloud({ skipRender: true }).finally(tickBgPct)
             ]);
             applyThemeMode(getCurrentColorMode());
     applySystemBranding();
@@ -3249,17 +3301,25 @@ async function fetchAllCloudData() {
     const syncStartedAt = performance.now();
     const syncBtn = document.getElementById('btnSyncNow');
     const originalBtnHtml = syncBtn ? syncBtn.innerHTML : '';
+    let manualDone = 0;
+    const manualTotal = 4;
+    const tickManualPct = () => {
+        manualDone++;
+        const pct = Math.min(99, Math.round((manualDone / manualTotal) * 100));
+        if (syncBtn) syncBtn.innerHTML = `<span>🔄</span> <span>Syncing ${pct}%</span>`;
+        updateSyncStatusBadge("syncing", `🔄 Cloud: Syncing... ${pct}%`);
+    };
     if (syncBtn) {
         syncBtn.disabled = true;
-        syncBtn.innerHTML = '<span>🔄</span> <span>Syncing...</span>';
+        syncBtn.innerHTML = '<span>🔄</span> <span>Syncing 0%</span>';
     }
-    updateSyncStatusBadge("syncing");
+    updateSyncStatusBadge("syncing", "🔄 Cloud: Syncing... 0%");
     try {
         const [, , logsOk] = await Promise.all([
-            fetchSettingsFromCloud({ skipRender: true }),
-            fetchUsersFromCloud({ skipRender: true }),
-            fetchFromGoogleSheets({ skipRender: true }),
-            fetchOffDatesFromCloud({ skipRender: true })
+            fetchSettingsFromCloud({ skipRender: true }).finally(tickManualPct),
+            fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct),
+            fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct),
+            fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct)
         ]);
         if (loadPendingSyncQueue().length > 0 || hasPendingSettingsSync()) {
             await flushPendingSyncQueue(false);
@@ -3392,6 +3452,62 @@ async function executeSuperAdminSuperSync() {
             btn.disabled = false;
             btn.innerHTML = origHtml;
         }
+    }
+}
+
+
+async function executeSuperAdminForceRefreshAll() {
+    if (!isSuperAdmin()) {
+        showSystemAlert("Access Restricted", "Only Super Admin can force refresh all online accounts.", "🔒");
+        return;
+    }
+    const btn = document.getElementById('btnForceRefreshAll');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>📡</span> <span>Sending 25%...</span>';
+    }
+    updateSyncStatusBadge("syncing", "📡 Force Refresh... 25%");
+    try {
+        const nowTs = Date.now();
+        AppState.settings._forceReloadAt = nowTs;
+        AppState.settings._forceReloadBy = currentUser.name || currentUser.username || "Super Admin";
+        AppState.settings._superSyncRequestedAt = nowTs;
+        AppState.settings._superSyncRequestedBy = AppState.settings._forceReloadBy;
+        AppState.settings._settingsUpdatedAt = nowTs;
+        localStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, String(nowTs));
+        localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(nowTs));
+        localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(nowTs));
+
+        if (loadPendingSyncQueue().length > 0) {
+            await flushPendingSyncQueue(false);
+        }
+        if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 65%...</span>';
+        updateSyncStatusBadge("syncing", "📡 Force Refresh... 65%");
+
+        const settingsOk = await saveAllSettingsToCloud(true);
+        const usersOk = await saveUsersStorage();
+
+        if (btn) btn.innerHTML = '<span>📡</span> <span>Done 100%</span>';
+        updateSyncStatusBadge(settingsOk && usersOk ? "synced" : "error", settingsOk ? "✅ Cloud: Broadcast 100%" : "⚠️ Cloud: Check Sync");
+
+        if (settingsOk) {
+            showCloudSyncSuccessBanner(
+                "📡 Force Refresh Broadcast Sent",
+                "All online admin accounts will automatically sync & reload within a few seconds."
+            );
+            showToast("📡 Force Refresh sent to all online accounts!");
+        } else {
+            showToast("⚠️ Could not broadcast Force Refresh to cloud.");
+        }
+    } finally {
+        setTimeout(() => {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+            updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+        }, 1200);
     }
 }
 
@@ -3664,6 +3780,12 @@ function parseCloudSettingsResponse(rawResult) {
     if (!obj._superSyncRequestedBy && root._superSyncRequestedBy) {
         obj._superSyncRequestedBy = String(root._superSyncRequestedBy || "");
     }
+    if (!obj._forceReloadAt && root._forceReloadAt) {
+        obj._forceReloadAt = Number(root._forceReloadAt || 0);
+    }
+    if (!obj._forceReloadBy && root._forceReloadBy) {
+        obj._forceReloadBy = String(root._forceReloadBy || "");
+    }
 
     if (obj.categories || obj.categoryGroups || obj.platforms || obj.endorsementForm || obj.reportConfig || obj.reportColumns || obj.preferences || obj.integrations) {
         return obj;
@@ -3730,7 +3852,7 @@ async function fetchSettingsFromCloud(options = {}) {
         const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
         if (superSyncApplied || (!hasPendingSettingsSync() && (isManualCloudSyncing || hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs)))) {
             if (!superSyncApplied) {
-                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, !!isManualCloudSyncing || (contentDiffers && cloudUpdatedAt === 0));
+                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, !!isManualCloudSyncing || !hasPendingSettingsSync());
             }
             if (cloudLogsTab) {
                 AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
@@ -3765,8 +3887,40 @@ async function fetchSettingsFromCloud(options = {}) {
     }
 }
 
+let lastSettingsSyncError = "";
+
+function buildCloudSafeSettingsPayload(rawSettings) {
+    let clone;
+    try {
+        clone = JSON.parse(JSON.stringify(rawSettings || {}));
+    } catch (e) {
+        return rawSettings;
+    }
+    if (Array.isArray(clone.editApprovalNotifications) && clone.editApprovalNotifications.length > 15) {
+        clone.editApprovalNotifications = clone.editApprovalNotifications.slice(-15);
+    }
+    if (Array.isArray(clone.pendingTicketEdits) && clone.pendingTicketEdits.length > 25) {
+        clone.pendingTicketEdits = clone.pendingTicketEdits.slice(-25);
+    }
+    if (JSON.stringify(clone).length > 46000 && clone.reportConfig) {
+        ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
+            const v = String(clone.reportConfig[k] || "");
+            if (v.startsWith("data:image/") && v.length > 12000) {
+                clone.reportConfig[k] = "";
+            }
+        });
+    }
+    if (JSON.stringify(clone).length > 46000) {
+        clone.editApprovalNotifications = [];
+        clone.pendingTicketEdits = [];
+    }
+    return clone;
+}
+
 async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPayload) {
-    const serializedSettings = JSON.stringify(settingsPayload);
+    const safePayload = buildCloudSafeSettingsPayload(settingsPayload);
+    const serializedSettings = JSON.stringify(safePayload);
+    settingsPayload = safePayload;
     const bodyObj = {
         action: actionName,
         sheet: "Settings",
@@ -3795,21 +3949,24 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(bodyObj)
-        }, 22000);
+        }, 30000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     } catch (firstErr) {
         resp = await fetchWithTimeout(scriptUrl, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(bodyObj)
-        }, 22000);
+        }, 30000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     }
 
     const rawText = await resp.text();
     let resData = {};
     try { resData = rawText ? JSON.parse(rawText) : {}; } catch (e) { resData = {}; }
-    const errMsg = (resData && (resData.error || (resData.success === false && (resData.message || "Save settings failed")))) || "";
+    const trimmedRaw = String(rawText || "").trim();
+    const looksLikeHtmlError = /^<!doctype|<html/i.test(trimmedRaw) || /Exception:|TypeError:|ReferenceError:|maximum of 50000 characters/i.test(trimmedRaw);
+    const errMsg = (resData && (resData.error || (resData.success === false && (resData.message || "Save settings failed"))))
+        || (looksLikeHtmlError ? trimmedRaw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) : "");
     return { resData, errMsg };
 }
 
@@ -3865,6 +4022,7 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
 
     let synced = false;
     let lastErr = "";
+    lastSettingsSyncError = "";
 
     for (const act of actionCandidates) {
         try {
@@ -3898,7 +4056,8 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
         if (!silent) {
             showToast("Settings saved locally & queued for Google Sheets sync.");
         }
-        console.warn("Settings cloud sync queued for retry:", lastErr);
+        lastSettingsSyncError = lastErr || "Connection/server error";
+        console.warn("Settings cloud sync queued for retry:", lastSettingsSyncError);
     }
     lastCloudWriteAt = Date.now();
     activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
@@ -4111,15 +4270,8 @@ function populateDropdowns() {
 
     const allDropdownPlatforms = [];
     const seenDropdownPlat = new Set();
-    AppState.settings.platforms.forEach(p => {
+    (AppState.settings.platforms || []).forEach(p => {
         const name = String(typeof p === 'string' ? p : p.name || '').trim();
-        if (name && isValidPortalColumnName(name) && !seenDropdownPlat.has(name.toUpperCase())) {
-            seenDropdownPlat.add(name.toUpperCase());
-            allDropdownPlatforms.push(name);
-        }
-    });
-    (AppState.tickets || []).forEach(t => {
-        const name = String(t.platform || '').trim();
         if (name && isValidPortalColumnName(name) && !seenDropdownPlat.has(name.toUpperCase())) {
             seenDropdownPlat.add(name.toUpperCase());
             allDropdownPlatforms.push(name);
@@ -4810,9 +4962,18 @@ async function saveSettingItemForm(e) {
         const prefix = rawPrefix || (autoGen ? "CPAO" : "");
         const oldPlatObj = (index !== null && AppState.settings.platforms[index]) ? AppState.settings.platforms[index] : null;
         const oldPlatName = oldPlatObj ? (typeof oldPlatObj === 'string' ? oldPlatObj : oldPlatObj.name) : "";
+        if (!name) return;
         const obj = { name, prefix, autoGen };
-        if (index !== null) AppState.settings.platforms[index] = obj;
-        else AppState.settings.platforms.push(obj);
+        if (index !== null) {
+            AppState.settings.platforms[index] = obj;
+        } else {
+            const existingIdx = (AppState.settings.platforms || []).findIndex(p => {
+                const pn = String(typeof p === 'string' ? p : (p && p.name) || '').trim().toLowerCase();
+                return pn === name.toLowerCase();
+            });
+            if (existingIdx !== -1) AppState.settings.platforms[existingIdx] = obj;
+            else AppState.settings.platforms.push(obj);
+        }
         if (oldPlatName && oldPlatName !== name) {
             const updatedLogsCount = await propagateSettingRenameAcrossLogs('platforms', oldPlatName, name);
             if (updatedLogsCount > 0) {
@@ -4874,14 +5035,20 @@ async function saveSettingItemForm(e) {
     }
     closeSettingModal();
     setSettingsFeedbackBanner("Syncing updated setting to Google Sheets...", "saving");
-    const synced = await saveAllSettingsToCloud(true, { skipUiRefresh: true });
+    let synced = await saveAllSettingsToCloud(true, { skipUiRefresh: true });
+    if (!synced) {
+        await new Promise(r => setTimeout(r, 1200));
+        synced = await saveAllSettingsToCloud(true, { skipUiRefresh: true });
+    }
     if (synced) {
         lastSettingsSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         setSettingsFeedbackBanner("Setting saved and synced to Google Sheets.", "success");
         showToast("Setting saved & synced to Google Sheets.");
     } else {
-        setSettingsFeedbackBanner("Setting saved locally — queued for Google Sheets sync.", "dirty");
-        showToast("Setting saved locally (queued for sync).");
+        const errHint = lastSettingsSyncError ? ` (${lastSettingsSyncError})` : "";
+        setSettingsFeedbackBanner(`Setting saved locally — cloud sync queued${errHint}. Retrying automatically...`, "dirty");
+        showToast(`Setting saved locally — cloud sync queued${errHint}`);
+        setTimeout(() => { if (hasPendingSettingsSync()) saveAllSettingsToCloud(true, { skipUiRefresh: true }); }, 4000);
     }
 }
 
@@ -5954,22 +6121,29 @@ function populateReportFilterDropdowns() {
     if (platSel) {
         const curPlat = platSel.value;
         platSel.innerHTML = '<option value="">All Platforms</option>';
-        const platNamesSet = new Set();
+        const platNames = [];
+        const seenPlatUpper = new Set();
         (AppState.settings.platforms || []).forEach(p => {
-            const name = typeof p === 'string' ? p : p.name;
-            if (name && isValidPortalColumnName(name)) platNamesSet.add(String(name).trim());
+            const name = String(typeof p === 'string' ? p : (p && p.name) || '').trim();
+            const upper = name.toUpperCase();
+            if (name && isValidPortalColumnName(name) && !seenPlatUpper.has(upper)) {
+                seenPlatUpper.add(upper);
+                platNames.push(name);
+            }
         });
-        (AppState.tickets || []).forEach(t => {
-            const p = String(t.platform || '').trim();
-            if (p && isValidPortalColumnName(p)) platNamesSet.add(p);
-        });
-        Array.from(platNamesSet).forEach(name => {
+        if (platNames.some(n => /^ARTA\s*[-–—]\s*.+$/i.test(n)) && !seenPlatUpper.has('ARTA')) {
+            seenPlatUpper.add('ARTA');
+            platNames.push('ARTA');
+        }
+        platNames.forEach(name => {
             const opt = document.createElement('option');
             opt.value = name;
             opt.textContent = name;
             platSel.appendChild(opt);
         });
-        if (curPlat) platSel.value = curPlat;
+        if (curPlat && platNames.some(n => n.toUpperCase() === curPlat.toUpperCase())) {
+            platSel.value = curPlat;
+        }
     }
 }
 
@@ -6355,6 +6529,31 @@ function isValidPortalColumnName(val) {
     return true;
 }
 
+function isArtaSubPlatform(upperPlatName) {
+    const u = String(upperPlatName || "").trim().toUpperCase();
+    return /^ARTA\s*[-–—]\s*.+$/i.test(u);
+}
+
+function getReportPortalKey(upperPlatName, filterPlatUpper) {
+    const u = String(upperPlatName || "").trim().toUpperCase();
+    if (!u) return "UNSPECIFIED";
+    // When All Platforms is selected, roll up ARTA sub-categories (e.g. ARTA - CART, ARTA - NOTICE, ARTA - ACKNOWLEDGEMENT) into ARTA
+    if (!filterPlatUpper && (u === "ARTA" || isArtaSubPlatform(u))) {
+        return "ARTA";
+    }
+    return u;
+}
+
+function matchesReportPlatformFilter(upperPlatName, filterPlatUpper) {
+    if (!filterPlatUpper) return true;
+    const u = String(upperPlatName || "").trim().toUpperCase();
+    const f = String(filterPlatUpper || "").trim().toUpperCase();
+    if (f === "ARTA") {
+        return u === "ARTA" || isArtaSubPlatform(u);
+    }
+    return u === f;
+}
+
 function generateReport() {
     if (!canUserGenerateReports()) return;
     setReportPreviewEditState(false);
@@ -6406,7 +6605,8 @@ function generateReport() {
         return clean;
     };
 
-    const savedPortalsList = getSavedPortalsList();
+    const rawSavedPortalsList = getSavedPortalsList();
+    const savedPortalsList = Array.from(new Set(rawSavedPortalsList.map(p => getReportPortalKey(p, filterPlatUpper))));
     const activePortalsSet = new Set(savedPortalsList);
     const platformDisplayMap = {};
     savedPortalsList.forEach(p => { platformDisplayMap[p] = p; });
@@ -6430,9 +6630,10 @@ function generateReport() {
         const catGroup = getGroupFast(normCat);
         const rawPlat = String(t.platform || '').trim();
         const candidateUpperPlat = rawPlat ? rawPlat.toUpperCase() : "UNSPECIFIED";
-        const upperPlat = (candidateUpperPlat === "UNSPECIFIED" || isValidPortalColumnName(candidateUpperPlat))
+        const validatedUpperPlat = (candidateUpperPlat === "UNSPECIFIED" || isValidPortalColumnName(candidateUpperPlat))
             ? candidateUpperPlat
             : "UNSPECIFIED";
+        const upperPlat = getReportPortalKey(validatedUpperPlat, filterPlatUpper);
         const rawStatus = String(t.status || '').trim().toLowerCase();
         const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
 
@@ -6455,7 +6656,7 @@ function generateReport() {
 
         if (filterGroup && catGroup !== filterGroup) continue;
         if (filterCat && normCat !== filterCat) continue;
-        if (filterPlatUpper && upperPlat !== filterPlatUpper) continue;
+        if (filterPlatUpper && !matchesReportPlatformFilter(upperPlat, filterPlatUpper)) continue;
         filtered.push(enriched);
     }
 
@@ -6473,7 +6674,7 @@ function generateReport() {
         return (platformDisplayMap[a] || a).localeCompare(platformDisplayMap[b] || b);
     });
 
-    // 1. Top 10 Concern Categories (tallied by concern category & status; no ticket numbers)
+    // 1. Concern Category counts (all categories counted for group/summary tables; exclude "Feedback" only from Top 10)
     const concernCounts = Object.create(null);
     for (let i = 0; i < filtered.length; i++) {
         const cName = filtered[i].normCat;
@@ -6482,6 +6683,7 @@ function generateReport() {
     }
 
     const sortedAllConcerns = Object.entries(concernCounts)
+        .filter(([concern]) => String(concern || "").trim().toLowerCase() !== "feedback")
         .map(([concern, count]) => ({ concern, count }))
         .sort((a, b) => b.count - a.count || a.concern.localeCompare(b.concern));
     const top10Concerns = sortedAllConcerns.slice(0, 10);
@@ -6695,14 +6897,14 @@ function generateReport() {
         })),
         ...baseSigList.filter(s => String(s.blockLabel || "").toLowerCase() !== "prepared by")
     ];
-    const sigColsClass = sigList.length <= 2
-        ? "grid-cols-1 sm:grid-cols-2"
-        : (sigList.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3");
+    const sigColCount = Math.max(1, Math.min(4, sigList.length));
     const signatoriesBlockHtml = sigList.map(sig => `
-        <div class="text-center border border-slate-200 rounded-lg p-3 bg-slate-50/60">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-8 text-left">${escapeHtml(sig.blockLabel || "Signatory")}:</p>
-            <p class="font-extrabold text-xs uppercase text-slate-900 border-t border-slate-400 pt-1.5">${escapeHtml(sig.name || "")}</p>
-            <p class="text-[11px] text-slate-700 mt-0.5">${escapeHtml(sig.designation || "")}</p>
+        <div class="text-center p-1 flex flex-col justify-between" style="background:transparent;border:none;">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-10 text-left">${escapeHtml(sig.blockLabel || "Signatory")}:</p>
+            <div>
+                <p class="font-extrabold text-xs uppercase text-slate-900 border-t border-slate-800 pt-1.5">${escapeHtml(sig.name || "")}</p>
+                <p class="text-[11px] text-slate-700 mt-0.5">${escapeHtml(sig.designation || "")}</p>
+            </div>
         </div>
     `).join("");
 
@@ -6710,8 +6912,8 @@ function generateReport() {
         const pageLabel = `SUMMARY OF ISSUES/CONCERNS AND OTHER VARIABLES RECEIVED`;
         const pageCountLabel = masterChunks.length > 1 ? `Page ${chunkIdx + 1} of ${masterChunks.length}` : `Page 1 of 1`;
         const lastPageSigHtml = chunk.isLast ? `
-                <div class="report-signatories-block pt-4 mt-3 border-t border-slate-300 mx-auto w-full flex justify-center">
-                    <div class="grid ${sigColsClass} gap-4 w-full max-w-4xl mx-auto justify-center">
+                <div class="report-signatories-block pt-4 mt-4 border-t border-slate-300 w-full">
+                    <div class="w-full" style="display:grid;grid-template-columns:repeat(${sigColCount}, minmax(0, 1fr));gap:28px;align-items:stretch;">
                         ${signatoriesBlockHtml}
                     </div>
                 </div>` : '';
@@ -6771,7 +6973,7 @@ function generateReport() {
     let totalPend = 0;
     const portalStatusSummaryData = [];
     const reportPortalsForSummary = filterPlatUpper
-        ? filteredPortalsOrder.filter(p => p === filterPlatUpper)
+        ? filteredPortalsOrder.filter(p => matchesReportPlatformFilter(p, filterPlatUpper))
         : filteredPortalsOrder;
 
     const portalStatusRowsHtml = reportPortalsForSummary.length > 0
@@ -7046,7 +7248,7 @@ function exportReportCSV() {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso < startISO || iso > endISO) return false;
         if (filterGroup && getGroupForCategory(t.category) !== filterGroup) return false;
         if (filterCat && String(t.category || '').trim() !== filterCat) return false;
-        if (filterPlat && String(t.platform || '').trim().toUpperCase() !== filterPlat.toUpperCase()) return false;
+        if (filterPlat && !matchesReportPlatformFilter(String(t.platform || '').trim().toUpperCase(), filterPlat.toUpperCase())) return false;
         return true;
     });
 
@@ -8978,15 +9180,12 @@ function render24HourReminderBanner() {
         return;
     }
 
-    const now = Date.now();
     const readSet = getReadFollowupNotifKeysSet();
     const dismissedSet = getDismissedBannerKeys(DISMISSED_24H_BANNER_KEY);
-    const dueNow = (AppState.tickets || []).filter(t => {
-        const dueMs = get24HourDueTimestamp(t);
-        if (dueMs === null || now < dueMs) return false;
+    const dueNow = get24HourExpiredTicketsForCurrentUser().filter(({ ticket: t, dueMs }) => {
         const k = getFollowupNotifKey('24H', t, dueMs);
         return !readSet.has(k) && !dismissedSet.has(k);
-    });
+    }).map(x => x.ticket);
 
     if (dueNow.length > 0) {
         const sampleRefs = dueNow.slice(0, 3).map(t => `#${t.referralNo || 'N/A'}`).join(', ');
@@ -9143,7 +9342,7 @@ function get24HourExpiredTicketsForCurrentUser(forceAllScope = null) {
 
 function getCombinedFollowupsList(scopeMode = null) {
     const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
-    const useAll = scopeMode ? (scopeMode === 'all' && isPrivileged) : isPrivileged;
+    const useAll = isPrivileged && (scopeMode ? scopeMode === 'all' : true);
     const now = Date.now();
     const items = [];
 
@@ -11183,18 +11382,28 @@ async function exportReportToPdfDirect(btnEl) {
             const prevZoom = el.style.zoom;
             el.style.background = "#ffffff";
             el.style.zoom = "1";
+            let captureWidth = 840;
             if (isLandscape) {
-                el.style.width = "1120px";
-                el.style.maxWidth = "1120px";
+                el.style.width = "1180px";
+                el.style.maxWidth = "1180px";
+                const tbl = el.querySelector(".report-summary-table");
+                const neededW = Math.max(1180, tbl ? (tbl.scrollWidth + 44) : 1180);
+                el.style.width = neededW + "px";
+                el.style.maxWidth = neededW + "px";
+                host.style.width = Math.max(1280, neededW + 40) + "px";
+                captureWidth = neededW;
             } else {
                 el.style.width = "840px";
                 el.style.maxWidth = "840px";
+                host.style.width = "1280px";
             }
 
             const canvas = await window.html2canvas(el, {
                 scale: 2,
                 useCORS: true,
                 backgroundColor: "#ffffff",
+                width: captureWidth,
+                windowWidth: Math.max(1280, captureWidth + 40),
                 logging: false
             });
 
@@ -11207,8 +11416,8 @@ async function exportReportToPdfDirect(btnEl) {
                 pdf.addPage([pageW, pageH], orientation);
             }
 
-            const marginIn = 0.35;
-            const availW = isLandscape ? pageW * 0.86 : (pageW - marginIn * 2);
+            const marginIn = isLandscape ? 0.3 : 0.35;
+            const availW = isLandscape ? pageW * 0.85 : (pageW - marginIn * 2);
             const availH = pageH - marginIn * 2;
             const imgRatio = canvas.width / canvas.height;
             let drawW = availW;
