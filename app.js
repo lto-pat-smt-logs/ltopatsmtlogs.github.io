@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261204v84";
+const APP_BUILD_VERSION = "20261204v81";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2691,22 +2691,16 @@ function reconcilePendingQueueWithCloudRows(cloudTickets) {
         const refLower = String(t.referralNo || '').trim().toLowerCase();
         const dateClean = String(t.dateReceived || '').trim();
         const compLower = String(t.complainantName || '').trim().toLowerCase();
-        const tAdminLower = String(t.adminNo || '').trim().toLowerCase();
         const tDetLower = String(t.ticketDetails || '').trim().toLowerCase();
         const tPlatLower = String(t.platform || '').trim().toLowerCase();
         const existsInCloud = cloudTickets.some(ct => {
-            const cAdmin = String(ct.adminNo || '').trim().toLowerCase();
-            if (tAdminLower && cAdmin && cAdmin !== tAdminLower) return false;
             const cRef = String(ct.referralNo || '').trim().toLowerCase();
             const cDate = String(ct.dateReceived || '').trim();
             const cComp = String(ct.complainantName || '').trim().toLowerCase();
             const cDet = String(ct.ticketDetails || '').trim().toLowerCase();
             const cPlat = String(ct.platform || '').trim().toLowerCase();
             if (refLower && cRef === refLower) {
-                const dateMatches = !dateClean || !cDate || cDate === dateClean;
-                const compMatches = !compLower || !cComp || cComp === compLower;
-                const detMatches = !tDetLower || !cDet || cDet === tDetLower;
-                return dateMatches && compMatches && detMatches;
+                return !dateClean || !cDate || cDate === dateClean || (compLower && cComp === compLower);
             }
             if (compLower && tDetLower && cComp === compLower && cDet === tDetLower && cPlat === tPlatLower && cDate === dateClean) {
                 return true;
@@ -3160,9 +3154,10 @@ async function checkAndApplyRemoteBuildUpdate() {
         const m = htmlText.match(/app\.js\?v=([A-Za-z0-9_.-]+)/);
         if (m && m[1] && m[1] !== APP_BUILD_VERSION) {
             const url = new URL(window.location.href);
-            url.searchParams.set('v', m[1]);
-            url.searchParams.set('_r', String(Date.now()));
-            window.location.replace(url.toString());
+            if (url.searchParams.get('v') !== m[1]) {
+                url.searchParams.set('v', m[1]);
+                window.location.replace(url.toString());
+            }
         }
     } catch (e) {}
 }
@@ -3230,7 +3225,7 @@ async function ensureSettingsSyncedBeforeAppLoad() {
             try {
                 const response = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
                     method: "GET"
-                }, 4500);
+                }, 9000);
                 if (!response.ok) continue;
                 const rawText = await response.text();
                 let parsedJson = null;
@@ -3372,9 +3367,7 @@ async function initSystem() {
                 const p = Math.min(99, Math.round((doneSteps / totalSteps) * 100));
                 updateSyncStatusBadge("syncing", `🔄 Cloud: Syncing... ${p}%`);
             };
-            if (loadPendingSyncQueue().length > 0) {
-                await flushPendingSyncQueue(true);
-            }
+            await flushPendingSyncQueue(true);
             tickBgPct();
             const [, logsOk] = await Promise.all([
                 fetchUsersFromCloud({ skipRender: true }).finally(tickBgPct),
@@ -3417,7 +3410,7 @@ async function initSystem() {
 
     checkAndApplyRemoteBuildUpdate();
     setInterval(checkAndApplyRemoteBuildUpdate, 45000);
-    const pollMs = Math.max(8000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 8, 10) || 8) * 1000);
+    const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
     setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner();
     updateFollowupsBadgeAndView(); }, TIMER_24H_CHECK_INTERVAL_MS);
@@ -4091,14 +4084,14 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(bodyObj)
-        }, 14000);
+        }, 30000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     } catch (firstErr) {
         resp = await fetchWithTimeout(scriptUrl, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(bodyObj)
-        }, 18000);
+        }, 30000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     }
 
@@ -4147,9 +4140,6 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
         } catch (e) {}
     }
     AppState.settings._settingsUpdatedAt = Date.now();
-    if (canEditGlobalSettings) {
-        AppState.settings._latestBuildVersion = APP_BUILD_VERSION;
-    }
     persistLocalSettingsCache();
     setPendingSettingsSync(true);
     activeCloudWriteCount++;
@@ -4188,27 +4178,25 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
     }
 
     if (synced && canEditGlobalSettings && !silent) {
-        (async () => {
-            try {
-                const verifyAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY) || "getSettings";
-                const verifyResp = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(verifyAct)}&sheet=Settings&t=${Date.now()}`, { method: "GET" }, 6000);
-                if (verifyResp.ok) {
-                    const verifyTxt = await verifyResp.text();
-                    let verifyJson = null;
-                    try { verifyJson = verifyTxt ? JSON.parse(verifyTxt) : null; } catch (e) {}
-                    const verifiedCloud = parseCloudSettingsResponse(verifyJson);
-                    if (verifiedCloud && Array.isArray(AppState.settings.platforms) && Array.isArray(verifiedCloud.platforms)) {
-                        const localPlatKeys = AppState.settings.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean);
-                        const cloudPlatKeys = new Set(verifiedCloud.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean));
-                        const missingInCloud = localPlatKeys.filter(k => !cloudPlatKeys.has(k));
-                        if (missingInCloud.length > 0) {
-                            console.warn("Cloud verification mismatch — missing platforms in cloud after save:", missingInCloud);
-                            showToast("⚠️ Cloud read-back missing: " + missingInCloud.join(", ") + " — check Apps Script saveSettings.");
-                        }
+        try {
+            const verifyAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY) || "getSettings";
+            const verifyResp = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(verifyAct)}&sheet=Settings&t=${Date.now()}`, { method: "GET" }, 9000);
+            if (verifyResp.ok) {
+                const verifyTxt = await verifyResp.text();
+                let verifyJson = null;
+                try { verifyJson = verifyTxt ? JSON.parse(verifyTxt) : null; } catch (e) {}
+                const verifiedCloud = parseCloudSettingsResponse(verifyJson);
+                if (verifiedCloud && Array.isArray(AppState.settings.platforms) && Array.isArray(verifiedCloud.platforms)) {
+                    const localPlatKeys = AppState.settings.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean);
+                    const cloudPlatKeys = new Set(verifiedCloud.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean));
+                    const missingInCloud = localPlatKeys.filter(k => !cloudPlatKeys.has(k));
+                    if (missingInCloud.length > 0) {
+                        console.warn("Cloud verification mismatch — missing platforms in cloud after save:", missingInCloud);
+                        showToast("⚠️ Cloud read-back missing: " + missingInCloud.join(", ") + " — check Apps Script saveSettings.");
                     }
                 }
-            } catch (e) {}
-        })();
+            }
+        } catch (e) {}
     }
 
     if (synced) {
