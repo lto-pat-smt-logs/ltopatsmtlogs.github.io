@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261204v78" />
+<link rel="stylesheet" href="style.css?v=20261204v81" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -691,8 +691,8 @@
                 <p class="text-xs text-slate-400">Customize standard endorsement wording and dynamic tokens.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-                <input type="file" id="tplDocxFileInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden" onchange="handleDocxTemplateUpload(event)" />
-                <button type="button" onclick="document.getElementById('tplDocxFileInput').click()" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold cursor-pointer">📄 Insert .DOCX Template</button>
+                <input type="file" id="tplDocxFileInput" accept=".docx,.html,.htm,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/html" class="hidden" onchange="handleDocxTemplateUpload(event)" />
+                <button type="button" onclick="document.getElementById('tplDocxFileInput').click()" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold cursor-pointer">📄 Upload Actual Template (.DOCX / .HTML)</button>
                 <button type="button" id="btnRemoveDocxTemplate" onclick="removeDocxTemplate()" class="hidden px-3 py-2 bg-rose-900/60 hover:bg-rose-800/70 text-rose-200 border border-rose-500/30 rounded-lg text-xs font-bold cursor-pointer">✕ Use Standard Form</button>
                 <button type="button" onclick="resetDefaultEndorsementTemplate()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold cursor-pointer">♻️ Reset Default</button>
                 <button type="button" onclick="saveEndorsementTemplate()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-extrabold cursor-pointer">💾 Save Template</button>
@@ -725,6 +725,76 @@
                 <div id="tplDocxEditorWrap" class="hidden space-y-1.5">
                     <label class="block text-[10px] font-bold uppercase text-indigo-300">Imported .DOCX Template Content (Editable — click any token above to insert)</label>
                     <div id="tplDocxEditor" contenteditable="true" oninput="syncDocxTemplateEditor()" class="w-full min-h-[420px] max-h-[600px] overflow-y-auto bg-white text-slate-900 border border-slate-700 rounded-lg p-4 text-xs leading-relaxed outline-none"></div>
+                </div>
+                <div id="tplHeaderLogosCard" class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold uppercase text-sky-400">🖼️ Endorsement Header &amp; Draggable Logo Position</span>
+                        <button type="button" onclick="resetEndorseLogoPosition()" class="text-[10px] font-bold text-slate-400 hover:text-white underline cursor-pointer">Reset Position</button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div><label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Republic Line</label><input type="text" id="tplHdrRepublic" oninput="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white" /></div>
+                        <div><label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Department Line</label><input type="text" id="tplHdrDept" oninput="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white" /></div>
+                        <div><label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Agency Line</label><input type="text" id="tplHdrAgency" oninput="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white" /></div>
+                        <div><label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Office Sub-Line (Optional)</label><input type="text" id="tplHdrOffice" oninput="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white" /></div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Logo 1</label>
+                            <input type="file" id="tplLogo1File" accept="image/*" onchange="handleEndorseLogoUpload(event, 1)" class="w-full text-[10px] text-slate-300" />
+                            <div id="tplLogo1Preview" class="mt-1 flex items-center gap-1.5"></div>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Logo 2</label>
+                            <input type="file" id="tplLogo2File" accept="image/*" onchange="handleEndorseLogoUpload(event, 2)" class="w-full text-[10px] text-slate-300" />
+                            <div id="tplLogo2Preview" class="mt-1 flex items-center gap-1.5"></div>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Logo 3</label>
+                            <input type="file" id="tplLogo3File" accept="image/*" onchange="handleEndorseLogoUpload(event, 3)" class="w-full text-[10px] text-slate-300" />
+                            <div id="tplLogo3Preview" class="mt-1 flex items-center gap-1.5"></div>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Logo Alignment</label>
+                            <select id="tplLogoAlignment" onchange="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white">
+                                <option value="left">Left</option>
+                                <option value="sides">Sides</option>
+                                <option value="right">Right</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Text Alignment</label>
+                            <select id="tplHeaderTextAlign" onchange="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white">
+                                <option value="left">Left</option>
+                                <option value="center">Center</option>
+                                <option value="right">Right</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">Header Spacing</label>
+                            <select id="tplHeaderSpacing" onchange="syncFormTemplateFields()" class="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-white">
+                                <option value="compact">Compact</option>
+                                <option value="standard">Standard</option>
+                                <option value="spacious">Spacious</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <div class="flex justify-between text-[10px] text-slate-400 mb-0.5"><span>Horizontal (X)</span><span id="tplLogoOffsetXVal" class="font-mono text-sky-300 font-bold">0px</span></div>
+                            <input type="range" id="tplLogoOffsetX" min="-150" max="240" value="0" oninput="onEndorseLogoSliderChange()" class="w-full accent-sky-500 cursor-pointer" />
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-[10px] text-slate-400 mb-0.5"><span>Vertical (Y)</span><span id="tplLogoOffsetYVal" class="font-mono text-sky-300 font-bold">0px</span></div>
+                            <input type="range" id="tplLogoOffsetY" min="-40" max="40" value="0" oninput="onEndorseLogoSliderChange()" class="w-full accent-sky-500 cursor-pointer" />
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-[10px] text-slate-400 mb-0.5"><span>Logo Size</span><span id="tplLogoSizePxVal" class="font-mono text-sky-300 font-bold">48px</span></div>
+                            <input type="range" id="tplLogoSizePx" min="28" max="96" value="48" oninput="onEndorseLogoSliderChange()" class="w-full accent-sky-500 cursor-pointer" />
+                        </div>
+                    </div>
+                    <p class="text-[10px] text-slate-400">Tip: Drag the logo directly inside the Live Endorsement Letter Preview on the right to adjust its position.</p>
                 </div>
                 <div id="tplStandardFieldsWrap" class="space-y-3">
 
@@ -1449,6 +1519,7 @@
                     <option value="a3">A3 (11.69x16.54)</option>
                 </select>
                 <button type="button" id="btnToggleEditEndorseLetter" onclick="toggleEditEndorsementLetter()" class="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded shadow text-xs transition cursor-pointer">✏️ Edit Letter</button>
+                <button type="button" id="btnDownloadEndorsePdf" onclick="exportEndorsementToPdfDirect(this)" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold rounded shadow text-xs transition cursor-pointer">📄 Download PDF</button>
                 <button type="button" onclick="printEndorsementLetter()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-extrabold rounded shadow text-xs transition cursor-pointer">🖨️ Print / Save PDF</button>
             </div>
         </div>
@@ -1516,7 +1587,6 @@
             <input type="hidden" id="editOfficialIndex" />
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Role Rank</label><select id="offRoleRank" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Full Name</label><input type="text" id="offChiefName" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
-            <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Position</label><input type="text" id="offPosition" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Division / Office</label><input type="text" id="offDivision" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Contact No.</label><input type="text" id="offNumber" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
@@ -1832,7 +1902,7 @@
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
 
-<script src="app.js?v=20261204v78"></script>
+<script src="app.js?v=20261204v81"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">
