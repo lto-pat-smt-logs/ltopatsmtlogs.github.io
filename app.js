@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261204v91";
+const APP_BUILD_VERSION = "20261204v92";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3215,7 +3215,10 @@ async function ensureSettingsSyncedBeforeAppLoad() {
                     "Uploading pending local settings to cloud before loading the app.",
                     30
                 );
-                await saveAllSettingsToCloud(true);
+                await Promise.race([
+                    saveAllSettingsToCloud(true),
+                    new Promise(resolve => setTimeout(resolve, 6000))
+                ]);
             } else {
                 setPendingSettingsSync(false);
             }
@@ -3617,13 +3620,21 @@ async function executeSuperAdminForceRefreshAll() {
         localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(nowTs));
 
         if (loadPendingSyncQueue().length > 0) {
-            await flushPendingSyncQueue(false);
+            await Promise.race([
+                flushPendingSyncQueue(false),
+                new Promise(resolve => setTimeout(resolve, 6000))
+            ]);
         }
         if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 65%...</span>';
         updateSyncStatusBadge("syncing", "📡 Force Refresh... 65%");
 
-        const settingsOk = await saveAllSettingsToCloud(true);
-        const usersOk = await saveUsersStorage();
+        const [settingsOk, usersOk] = await Promise.race([
+            Promise.all([
+                saveAllSettingsToCloud(true),
+                saveUsersStorage().catch(() => false)
+            ]),
+            new Promise(resolve => setTimeout(() => resolve([false, false]), 18000))
+        ]);
 
         if (btn) btn.innerHTML = '<span>📡</span> <span>Done 100%</span>';
         updateSyncStatusBadge(settingsOk && usersOk ? "synced" : "error", settingsOk ? "✅ Cloud: Broadcast 100%" : "⚠️ Cloud: Check Sync");
