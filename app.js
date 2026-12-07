@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261204v81";
+const APP_BUILD_VERSION = "20261204v91";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2691,16 +2691,22 @@ function reconcilePendingQueueWithCloudRows(cloudTickets) {
         const refLower = String(t.referralNo || '').trim().toLowerCase();
         const dateClean = String(t.dateReceived || '').trim();
         const compLower = String(t.complainantName || '').trim().toLowerCase();
+        const tAdminLower = String(t.adminNo || '').trim().toLowerCase();
         const tDetLower = String(t.ticketDetails || '').trim().toLowerCase();
         const tPlatLower = String(t.platform || '').trim().toLowerCase();
         const existsInCloud = cloudTickets.some(ct => {
+            const cAdmin = String(ct.adminNo || '').trim().toLowerCase();
+            if (tAdminLower && cAdmin && cAdmin !== tAdminLower) return false;
             const cRef = String(ct.referralNo || '').trim().toLowerCase();
             const cDate = String(ct.dateReceived || '').trim();
             const cComp = String(ct.complainantName || '').trim().toLowerCase();
             const cDet = String(ct.ticketDetails || '').trim().toLowerCase();
             const cPlat = String(ct.platform || '').trim().toLowerCase();
             if (refLower && cRef === refLower) {
-                return !dateClean || !cDate || cDate === dateClean || (compLower && cComp === compLower);
+                const dateMatches = !dateClean || !cDate || cDate === dateClean;
+                const compMatches = !compLower || !cComp || cComp === compLower;
+                const detMatches = !tDetLower || !cDet || cDet === tDetLower;
+                return dateMatches && compMatches && detMatches;
             }
             if (compLower && tDetLower && cComp === compLower && cDet === tDetLower && cPlat === tPlatLower && cDate === dateClean) {
                 return true;
@@ -3154,10 +3160,9 @@ async function checkAndApplyRemoteBuildUpdate() {
         const m = htmlText.match(/app\.js\?v=([A-Za-z0-9_.-]+)/);
         if (m && m[1] && m[1] !== APP_BUILD_VERSION) {
             const url = new URL(window.location.href);
-            if (url.searchParams.get('v') !== m[1]) {
-                url.searchParams.set('v', m[1]);
-                window.location.replace(url.toString());
-            }
+            url.searchParams.set('v', m[1]);
+            url.searchParams.set('_r', String(Date.now()));
+            window.location.replace(url.toString());
         }
     } catch (e) {}
 }
@@ -3225,7 +3230,7 @@ async function ensureSettingsSyncedBeforeAppLoad() {
             try {
                 const response = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
                     method: "GET"
-                }, 9000);
+                }, 4500);
                 if (!response.ok) continue;
                 const rawText = await response.text();
                 let parsedJson = null;
@@ -3367,7 +3372,9 @@ async function initSystem() {
                 const p = Math.min(99, Math.round((doneSteps / totalSteps) * 100));
                 updateSyncStatusBadge("syncing", `🔄 Cloud: Syncing... ${p}%`);
             };
-            await flushPendingSyncQueue(true);
+            if (loadPendingSyncQueue().length > 0) {
+                await flushPendingSyncQueue(true);
+            }
             tickBgPct();
             const [, logsOk] = await Promise.all([
                 fetchUsersFromCloud({ skipRender: true }).finally(tickBgPct),
@@ -3410,7 +3417,7 @@ async function initSystem() {
 
     checkAndApplyRemoteBuildUpdate();
     setInterval(checkAndApplyRemoteBuildUpdate, 45000);
-    const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 4, 10) || 4) * 1000);
+    const pollMs = Math.max(8000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 8, 10) || 8) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
     setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner();
     updateFollowupsBadgeAndView(); }, TIMER_24H_CHECK_INTERVAL_MS);
@@ -4084,14 +4091,14 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(bodyObj)
-        }, 30000);
+        }, 14000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     } catch (firstErr) {
         resp = await fetchWithTimeout(scriptUrl, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(bodyObj)
-        }, 30000);
+        }, 18000);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     }
 
@@ -4140,6 +4147,9 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
         } catch (e) {}
     }
     AppState.settings._settingsUpdatedAt = Date.now();
+    if (canEditGlobalSettings) {
+        AppState.settings._latestBuildVersion = APP_BUILD_VERSION;
+    }
     persistLocalSettingsCache();
     setPendingSettingsSync(true);
     activeCloudWriteCount++;
@@ -4178,25 +4188,27 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
     }
 
     if (synced && canEditGlobalSettings && !silent) {
-        try {
-            const verifyAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY) || "getSettings";
-            const verifyResp = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(verifyAct)}&sheet=Settings&t=${Date.now()}`, { method: "GET" }, 9000);
-            if (verifyResp.ok) {
-                const verifyTxt = await verifyResp.text();
-                let verifyJson = null;
-                try { verifyJson = verifyTxt ? JSON.parse(verifyTxt) : null; } catch (e) {}
-                const verifiedCloud = parseCloudSettingsResponse(verifyJson);
-                if (verifiedCloud && Array.isArray(AppState.settings.platforms) && Array.isArray(verifiedCloud.platforms)) {
-                    const localPlatKeys = AppState.settings.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean);
-                    const cloudPlatKeys = new Set(verifiedCloud.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean));
-                    const missingInCloud = localPlatKeys.filter(k => !cloudPlatKeys.has(k));
-                    if (missingInCloud.length > 0) {
-                        console.warn("Cloud verification mismatch — missing platforms in cloud after save:", missingInCloud);
-                        showToast("⚠️ Cloud read-back missing: " + missingInCloud.join(", ") + " — check Apps Script saveSettings.");
+        (async () => {
+            try {
+                const verifyAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY) || "getSettings";
+                const verifyResp = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(verifyAct)}&sheet=Settings&t=${Date.now()}`, { method: "GET" }, 6000);
+                if (verifyResp.ok) {
+                    const verifyTxt = await verifyResp.text();
+                    let verifyJson = null;
+                    try { verifyJson = verifyTxt ? JSON.parse(verifyTxt) : null; } catch (e) {}
+                    const verifiedCloud = parseCloudSettingsResponse(verifyJson);
+                    if (verifiedCloud && Array.isArray(AppState.settings.platforms) && Array.isArray(verifiedCloud.platforms)) {
+                        const localPlatKeys = AppState.settings.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean);
+                        const cloudPlatKeys = new Set(verifiedCloud.platforms.map(p => String(typeof p === "string" ? p : p.name || "").trim().toUpperCase()).filter(Boolean));
+                        const missingInCloud = localPlatKeys.filter(k => !cloudPlatKeys.has(k));
+                        if (missingInCloud.length > 0) {
+                            console.warn("Cloud verification mismatch — missing platforms in cloud after save:", missingInCloud);
+                            showToast("⚠️ Cloud read-back missing: " + missingInCloud.join(", ") + " — check Apps Script saveSettings.");
+                        }
                     }
                 }
-            }
-        } catch (e) {}
+            } catch (e) {}
+        })();
     }
 
     if (synced) {
@@ -6456,6 +6468,22 @@ function resolveEndorsedRegionLabel(ticket) {
         }
     }
 
+    if (/\bncr\b|national\s+capital\s+region/i.test(combined)) {
+        return "National Capital Region (NCR)";
+    }
+    if (/\bcar\b|cordillera\s+administrative\s+region/i.test(combined)) {
+        return "Cordillera Administrative Region (CAR)";
+    }
+    if (/\bmimaropa\b/i.test(combined)) {
+        return "Regional Office IV-B (MIMAROPA)";
+    }
+    if (/\bcaraga\b/i.test(combined)) {
+        return "Regional Office XIII (CARAGA)";
+    }
+    if (/\bnir\b|negros\s+island\s+region/i.test(combined)) {
+        return "Negros Island Region (NIR)";
+    }
+
     const regMatch = combined.match(/region\s*(4-?a|4-?b|iv-?a|iv-?b|xiii|caraga|ncr|nir|[0-9]{1,2})/i);
     if (regMatch) {
         return `Regional Office ${regMatch[1].toUpperCase()}`;
@@ -6473,19 +6501,30 @@ function resolveEndorsedCoOfficeLabel(ticket) {
     if (resolveEndorsedRegionLabel(ticket)) return "";
 
     const coKnownMap = [
-        { pattern: /\biid\b|intelligence\s+and\s+investigation/i, label: "Intelligence and Investigation Division (IID)" },
+        { pattern: /\boasec\b|assistant\s+secretary/i, label: "OASEC" },
+        { pattern: /\boed\b|executive\s+director/i, label: "OED" },
+        { pattern: /\badmin\b|administrative\s+division/i, label: "Admin" },
+        { pattern: /\bplate\s+unit\b/i, label: "Plate Unit" },
+        { pattern: /\bpmp\b|courier\s+hub/i, label: "PMP/Courier Hub" },
+        { pattern: /\bhr\b|human\s+resource/i, label: "HR" },
+        { pattern: /\bgss\b/i, label: "GSS" },
+        { pattern: /\bgbmu\b/i, label: "GBMU" },
+        { pattern: /\bproperty\s+section\b/i, label: "Property Section" },
+        { pattern: /\bfinance\s+division\b|\bfinance\b/i, label: "Finance Division" },
+        { pattern: /\bmanagement\s+division\b/i, label: "Management Division" },
         { pattern: /\bles\b|law\s+enforcement\s+service/i, label: "Law Enforcement Service (LES)" },
+        { pattern: /\bfed\b/i, label: "FED" },
+        { pattern: /\biid\b|intelligence\s+and\s+investigation/i, label: "Intelligence and Investigation Division (IID)" },
+        { pattern: /\btsd\b/i, label: "TSD" },
         { pattern: /\btas\b|traffic\s+adjudication\s+service/i, label: "Traffic Adjudication Service (TAS)" },
         { pattern: /\bmid\b|management\s+information\s+division/i, label: "Management Information Division (MID)" },
-        { pattern: /\boasec\b|assistant\s+secretary/i, label: "Office of the Assistant Secretary (OASEC)" },
-        { pattern: /\boed\b|executive\s+director/i, label: "Office of the Executive Director (OED)" },
-        { pattern: /\boperations\s+division\b/i, label: "Operations Division (CO)" },
-        { pattern: /\badministrative\s+division\b/i, label: "Administrative Division (CO)" },
-        { pattern: /\bfinance\b/i, label: "Finance & Management Division (CO)" },
-        { pattern: /\blegal\b/i, label: "Legal Service (CO)" },
-        { pattern: /\bplate\b/i, label: "Plate Unit / Property Section (CO)" },
-        { pattern: /\blicense\b/i, label: "License Section (CO)" },
-        { pattern: /\bcentral\s+office\b|\bco\b/i, label: "LTO Central Office (CO)" }
+        { pattern: /\bclient\s+care\b/i, label: "Client Care" },
+        { pattern: /\btechnical\s+support\s+section\b/i, label: "Technical Support Section" },
+        { pattern: /\bops\b/i, label: "OPS" },
+        { pattern: /\bregistration\s+section\b/i, label: "Registration Section" },
+        { pattern: /\blicensing\s+section\b/i, label: "Licensing Section" },
+        { pattern: /\btechnical\s+evaluation\s+section\b/i, label: "Technical Evaluation Section" },
+        { pattern: /\bc3\b/i, label: "C3" }
     ];
 
     for (const entry of coKnownMap) {
@@ -6494,13 +6533,7 @@ function resolveEndorsedCoOfficeLabel(ticket) {
         }
     }
 
-    const toMatch = combinedRaw.match(/endorsed?\s+to\s+([^,;\n]+)/i);
-    if (toMatch && toMatch[1]) {
-        const extracted = toMatch[1].trim();
-        if (extracted) return extracted;
-    }
-
-    return "Other Central Office (CO) Unit";
+    return "";
 }
 
 function getAllOfficersFromSuperadminSettings() {
@@ -7172,9 +7205,17 @@ function generateReport() {
     let totalRes = 0;
     let totalPend = 0;
     const portalStatusSummaryData = [];
-    const reportPortalsForSummary = filterPlatUpper
-        ? filteredPortalsOrder.filter(p => matchesReportPlatformFilter(p, filterPlatUpper))
-        : filteredPortalsOrder;
+    const isArtaReportFilter = filterPlatUpper === "ARTA";
+    let reportPortalsForSummary;
+    if (isArtaReportFilter) {
+        const defaultArtaSubs = ["ARTA - CART", "ARTA - NOTICE", "ARTA - ACKNOWLEDGEMENT"];
+        const activeArtaSubs = filteredPortalsOrder.filter(p => isArtaSubPlatform(p));
+        reportPortalsForSummary = Array.from(new Set([...defaultArtaSubs, ...activeArtaSubs]));
+    } else {
+        reportPortalsForSummary = filterPlatUpper
+            ? filteredPortalsOrder.filter(p => matchesReportPlatformFilter(p, filterPlatUpper))
+            : filteredPortalsOrder;
+    }
 
     const portalStatusRowsHtml = reportPortalsForSummary.length > 0
         ? reportPortalsForSummary.map(pName => {
@@ -7411,7 +7452,7 @@ function generateReport() {
                 <table class="report-summary-table">
                     <thead>
                         <tr>
-                            <th>${escapeHtml(rc.colCoOffice || "OFFICE")}</th>
+                            <th class="text-center">${escapeHtml(rc.colCoOffice || "OFFICE")}</th>
                             <th class="text-center">ENDORSED</th>
                             <th class="text-center">PENDING</th>
                             <th class="text-center">RESOLVED</th>
@@ -7424,7 +7465,14 @@ function generateReport() {
         </div>
 
         <!-- 5. MASTER LIST OF CONCERNS & TALLY PER PORTAL (LANDSCAPE PAGINATED) -->
-        ${masterLandscapePagesHtml}
+        ${isArtaReportFilter ? `
+        <div class="report-chart-card report-portal-endorse-card space-y-2">
+            <div class="report-signatories-block pt-2 w-full">
+                <div class="w-full" style="display:grid;grid-template-columns:repeat(${sigColCount}, minmax(0, 1fr));gap:28px;align-items:stretch;">
+                    ${signatoriesBlockHtml}
+                </div>
+            </div>
+        </div>` : masterLandscapePagesHtml}
 
 
     `;

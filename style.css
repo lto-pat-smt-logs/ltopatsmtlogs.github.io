@@ -171,6 +171,12 @@ body.light-mode .glass-panel {
     border: 1px solid #cbd5e1;
     text-align: left;
 }
+.report-summary-table th.text-center {
+    text-align: center !important;
+}
+.report-summary-table th.text-right {
+    text-align: right !important;
+}
 
 .report-summary-table td {
     padding: 6px 10px;
