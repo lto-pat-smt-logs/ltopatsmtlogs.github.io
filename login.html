@@ -29,12 +29,55 @@
                 <button type="button" id="togglePasswordBtn" onclick="toggleLoginPasswordVisibility()" aria-label="Toggle password visibility" class="absolute right-2 px-2 py-1 text-[10px] font-bold text-sky-400 hover:text-sky-300 rounded cursor-pointer">Show</button>
             </div>
         </div>
+        <div id="loginSuccessMsg" class="hidden px-3 py-2 rounded-lg bg-emerald-950/80 border border-emerald-700/70 text-emerald-200 text-xs font-semibold"></div>
         <div id="loginErrorMsg" class="hidden px-3 py-2 rounded-lg bg-rose-950/80 border border-rose-700/70 text-rose-200 text-xs font-semibold"></div>
         <button type="submit" id="loginSubmitBtn" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-75 rounded-lg font-extrabold text-white cursor-pointer flex items-center justify-center gap-2 transition">
             <span id="loginSpinner" class="hidden w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
             <span id="loginBtnText">Sign In</span>
         </button>
+        <div class="text-center pt-1">
+            <button type="button" onclick="openForgotPasswordModal()" class="text-[11px] font-semibold text-sky-400 hover:text-sky-300 underline cursor-pointer">Forgot Password? Reset via Email OTP</button>
+        </div>
     </form>
+</div>
+
+<!-- FORGOT PASSWORD OTP MODAL -->
+<div id="forgotPasswordModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 text-xs">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <h2 class="text-sm font-extrabold text-white">🔐 Reset Password via Email OTP</h2>
+            <button type="button" onclick="closeForgotPasswordModal()" class="text-slate-400 hover:text-white text-base cursor-pointer">✕</button>
+        </div>
+        <div id="fpStep1" class="space-y-3">
+            <p class="text-[11px] text-slate-400 leading-relaxed">Enter your username to receive a 6-digit One-Time Password (OTP) at your registered email address.</p>
+            <div>
+                <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Username</label>
+                <input type="text" id="fpUsername" placeholder="Enter your username" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-white outline-none focus:border-blue-500" />
+            </div>
+            <div id="fpError1" class="hidden px-3 py-2 rounded-lg bg-rose-950/80 border border-rose-700/70 text-rose-200 text-[11px] font-semibold"></div>
+            <button type="button" id="fpSendOtpBtn" onclick="sendPasswordResetOtp()" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-extrabold cursor-pointer transition">Send 6-Digit OTP</button>
+        </div>
+        <div id="fpStep2" class="hidden space-y-3">
+            <div id="fpSentInfo" class="px-3 py-2 rounded-lg bg-sky-950/70 border border-sky-700/60 text-sky-200 text-[11px]"></div>
+            <div>
+                <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">6-Digit OTP Code</label>
+                <input type="text" id="fpOtp" maxlength="6" inputmode="numeric" placeholder="000000" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-center font-mono tracking-[0.35em] text-sm text-white outline-none focus:border-blue-500" />
+            </div>
+            <div>
+                <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">New Password</label>
+                <input type="password" id="fpNewPass" placeholder="Enter new password" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-white outline-none focus:border-blue-500" />
+            </div>
+            <div>
+                <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Confirm New Password</label>
+                <input type="password" id="fpConfirmPass" placeholder="Confirm new password" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-white outline-none focus:border-blue-500" />
+            </div>
+            <div id="fpError2" class="hidden px-3 py-2 rounded-lg bg-rose-950/80 border border-rose-700/70 text-rose-200 text-[11px] font-semibold"></div>
+            <div class="flex gap-2">
+                <button type="button" onclick="backToFpStep1()" class="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold cursor-pointer">Back</button>
+                <button type="button" id="fpResetBtn" onclick="verifyAndResetPassword()" class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-extrabold cursor-pointer transition">Verify OTP &amp; Reset</button>
+            </div>
+        </div>
+    </div>
 </div>
 <script>
 function toggleLoginPasswordVisibility() {
@@ -356,7 +399,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(prefetchedSettingsPromise);
-    window.location.href = 'index.html?v=20261204v92';
+    window.location.href = 'index.html?v=20261204v99';
 });
 </script>
 <script>
@@ -381,7 +424,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261204v92';
+    var CURRENT_LOGIN_BUILD = '20261204v99';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
@@ -396,6 +439,132 @@ try {
             }
         }).catch(function () {});
 })();
+</script>
+<script>
+function openForgotPasswordModal() {
+    const modal = document.getElementById('forgotPasswordModal');
+    if (!modal) return;
+    const prefillUser = document.getElementById('loginUsername')?.value.trim() || '';
+    if (document.getElementById('fpUsername')) document.getElementById('fpUsername').value = prefillUser;
+    if (document.getElementById('fpOtp')) document.getElementById('fpOtp').value = '';
+    if (document.getElementById('fpNewPass')) document.getElementById('fpNewPass').value = '';
+    if (document.getElementById('fpConfirmPass')) document.getElementById('fpConfirmPass').value = '';
+    backToFpStep1();
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+function closeForgotPasswordModal() {
+    const modal = document.getElementById('forgotPasswordModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+}
+
+function backToFpStep1() {
+    document.getElementById('fpStep1')?.classList.remove('hidden');
+    document.getElementById('fpStep2')?.classList.add('hidden');
+    document.getElementById('fpError1')?.classList.add('hidden');
+    document.getElementById('fpError2')?.classList.add('hidden');
+}
+
+function getActiveOtpScriptUrl() {
+    const fallback = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
+    try {
+        const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
+        const sObj = sRaw ? JSON.parse(sRaw) : null;
+        if (sObj && sObj.integrations && sObj.integrations.appsScriptUrl) {
+            return sObj.integrations.appsScriptUrl;
+        }
+    } catch (e) {}
+    return fallback;
+}
+
+async function sendPasswordResetOtp() {
+    const username = (document.getElementById('fpUsername')?.value || '').trim();
+    const errEl = document.getElementById('fpError1');
+    const btn = document.getElementById('fpSendOtpBtn');
+    const showErr = (m) => {
+        if (errEl) { errEl.textContent = m; errEl.classList.remove('hidden'); }
+    };
+    errEl?.classList.add('hidden');
+    if (!username) { showErr('Please enter your username.'); return; }
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending OTP...'; }
+    try {
+        const resp = await fetch(getActiveOtpScriptUrl(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'requestPasswordOtp', username })
+        });
+        const data = await resp.json();
+        if (!data || !data.ok) {
+            showErr((data && data.error) || 'Could not send OTP. Make sure your account has a registered email and Code_OTP_Handlers.gs is deployed.');
+            return;
+        }
+        const infoEl = document.getElementById('fpSentInfo');
+        if (infoEl) infoEl.textContent = `A 6-digit OTP was sent to ${data.maskedEmail || 'your registered email'}. Valid for 10 minutes.`;
+        document.getElementById('fpStep1')?.classList.add('hidden');
+        document.getElementById('fpStep2')?.classList.remove('hidden');
+    } catch (e) {
+        showErr('Network error while requesting OTP. Please try again.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Send 6-Digit OTP'; }
+    }
+}
+
+async function verifyAndResetPassword() {
+    const username = (document.getElementById('fpUsername')?.value || '').trim();
+    const otp = (document.getElementById('fpOtp')?.value || '').trim();
+    const newPassword = document.getElementById('fpNewPass')?.value || '';
+    const confirmPassword = document.getElementById('fpConfirmPass')?.value || '';
+    const errEl = document.getElementById('fpError2');
+    const btn = document.getElementById('fpResetBtn');
+    const showErr = (m) => {
+        if (errEl) { errEl.textContent = m; errEl.classList.remove('hidden'); }
+    };
+    errEl?.classList.add('hidden');
+
+    if (!/^\d{6}$/.test(otp)) { showErr('Please enter the 6-digit OTP code.'); return; }
+    if (!newPassword || newPassword.length < 4) { showErr('New password must be at least 4 characters.'); return; }
+    if (newPassword !== confirmPassword) { showErr('Passwords do not match.'); return; }
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Verifying...'; }
+    try {
+        const resp = await fetch(getActiveOtpScriptUrl(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'verifyOtpResetPassword', username, otp, newPassword })
+        });
+        const data = await resp.json();
+        if (!data || !data.ok) {
+            showErr((data && data.error) || 'Invalid or expired OTP.');
+            return;
+        }
+        try {
+            const cached = localStorage.getItem('LTO_CPAO_USERS_2026');
+            if (cached) {
+                const arr = JSON.parse(cached);
+                if (Array.isArray(arr)) {
+                    const updated = arr.map(u => String(u.username || '').trim() === username ? { ...u, pass: newPassword } : u);
+                    localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(updated));
+                }
+            }
+        } catch (e) {}
+        closeForgotPasswordModal();
+        if (document.getElementById('loginUsername')) document.getElementById('loginUsername').value = username;
+        if (document.getElementById('loginPassword')) document.getElementById('loginPassword').value = '';
+        const okEl = document.getElementById('loginSuccessMsg');
+        if (okEl) {
+            okEl.textContent = 'Password reset successful! Please sign in with your new password.';
+            okEl.classList.remove('hidden');
+        }
+    } catch (e) {
+        showErr('Network error while verifying OTP. Please try again.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Verify OTP & Reset'; }
+    }
+}
 </script>
 </body>
 </html>

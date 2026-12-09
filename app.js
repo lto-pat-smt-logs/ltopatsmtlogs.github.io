@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261204v92";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzTVX4jFj7vR2MIe3dG0Nx5avAUtP2VC9Lg_xLqajkKlS6BBMViF5HCuU6J1TbzYipn/exec";
+const APP_BUILD_VERSION = "20261204v99";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -88,7 +88,7 @@ const STANDARD_ENDORSEMENT_TEMPLATE_FIELDS = {
     logoSizePx: 48,
     letterDate: "{todayDate}",
     salutation: "Dear <strong>{salutationTitle} {chiefLastName},</strong>",
-    opening: "This is to respectfully endorse to your Office the <strong>{ticketSubjectTerm}</strong> {briefDescription}, filed by <strong>{complainantName}</strong>, lodged through <strong>{platform}</strong>{forwardedClause} on <strong>{dateReceivedFormatted}</strong>. Please see the attached file for your reference.",
+    opening: "This is to respectfully refer to your Office the <strong>{ticketSubjectTerm}</strong> {briefDescription}, filed by {complainantName}, lodged through {platform}{forwardedClause} on {dateReceivedFormatted}. Please see the attached file for your reference.",
     showCause: "Without prejudice to the exercise of your Office's authority, should the complaint be found to have sufficient merit, the issuance of the appropriate Show Cause Order may be considered in accordance with existing laws, rules, regulations, and applicable LTO issuances.",
     deadline: "Pursuant to the operational guidelines, and the provisions stated in Section 8 (Accountability of Heads of Offices and Agencies) of Republic Act No. 11032 or the Ease of Doing Business and Efficient Government Service Delivery (EODB EGSD) Act of 2018, we would like to respectfully request your office <strong>to respond on {dueDate} or within (20) twenty working days from the date this letter was received</strong> citing the Ticket Reference No. <strong>{ticketRefNo}</strong>.",
     furnishedReq: "In addition, we kindly request that a copy of your response or action taken be furnished to the client and to the Offices listed below for monitoring and record-keeping purposes.\n\nFor your information and action deemed necessary.",
@@ -97,7 +97,7 @@ const STANDARD_ENDORSEMENT_TEMPLATE_FIELDS = {
     sigTitle: "Head, LTO Strategic Communications",
     sigOffice: "Central – Public Assistance Office",
     copyFurnished: [
-        "CENTRAL PUBLIC ASSISTANCE OFFICE | This Office | lto.feedback@gmail.com",
+        "CENTRAL PUBLIC ASSISTANCE OFFICE | This Office | ltoco.feedback@gmail.com",
         "RDMPAO | {officeName} | {rdmpaoEmail}",
         "{complainantName} | Complainant | {complainantEmail}"
     ].join("\n")
@@ -1415,11 +1415,10 @@ function replaceEndorsementTokens(text, dataMap) {
 }
 
 function buildStandardLetterHeaderHtml(formOverride = null) {
-    const repCfg = AppState.settings.reportConfig || {};
     const f = { ...getEndorsementFormConfig(), ...(formOverride || {}) };
-    const logo1 = String(f.logo1Url || repCfg.logo1Url || "").trim();
-    const logo2 = String(f.logo2Url || repCfg.logo2Url || "").trim();
-    const logo3 = String(f.logo3Url || repCfg.logo3Url || "").trim();
+    const logo1 = String(f.logo1Url || "").trim();
+    const logo2 = String(f.logo2Url || "").trim();
+    const logo3 = String(f.logo3Url || "").trim();
     const logos = [logo1, logo2, logo3].filter(Boolean);
 
     const logoAlignment = f.logoAlignment || "left";
@@ -1434,18 +1433,19 @@ function buildStandardLetterHeaderHtml(formOverride = null) {
     const logoTransformStyle = `transform: translate(${logoOffsetX}px, ${logoOffsetY}px); position: relative; z-index: 2;`;
     const logoImgStyle = `height: ${logoSizePx}px; width: auto;`;
 
+    const textFlexClass = (logoAlignment === "sides") ? "flex-1" : "shrink-0";
     const textBlockHtml = `
-        <div class="${textAlignClass} leading-tight flex-1">
-            <p class="text-[12px] font-normal text-black">${escapeHtml(f.headerRepublic || repCfg.republic || "Republic of the Philippines")}</p>
-            <p class="text-[12px] font-normal text-black">${escapeHtml(f.headerDepartment || repCfg.department || "Department of Transportation")}</p>
-            <p class="text-[13px] font-bold text-black tracking-tight uppercase">${escapeHtml(f.headerAgency || repCfg.agency || "LAND TRANSPORTATION OFFICE")}</p>
-            ${f.headerOffice ? `<p class="text-[11px] font-semibold text-black">${escapeHtml(f.headerOffice)}</p>` : ""}
+        <div class="${textAlignClass} leading-tight ${textFlexClass}">
+            <p class="text-[12px] font-normal text-black whitespace-nowrap">${escapeHtml(f.headerRepublic || "Republic of the Philippines")}</p>
+            <p class="text-[12px] font-normal text-black whitespace-nowrap">${escapeHtml(f.headerDepartment || "Department of Transportation")}</p>
+            <p class="text-[13px] font-bold text-black tracking-tight uppercase whitespace-nowrap">${escapeHtml(f.headerAgency || "LAND TRANSPORTATION OFFICE")}</p>
+            ${f.headerOffice ? `<p class="text-[11px] font-semibold text-black whitespace-nowrap">${escapeHtml(f.headerOffice)}</p>` : ""}
         </div>
     `;
 
     const buildLogoGroupHtml = (urls) => {
         if (urls.length > 0) {
-            return `<div class="endorse-header-logo-draggable flex items-center gap-2.5 shrink-0" style="${logoTransformStyle}">${urls.map(u => `<img src="${u}" style="${logoImgStyle}" class="object-contain" />`).join("")}</div>`;
+            return `<div class="endorse-header-logo-draggable flex items-center gap-2 shrink-0" style="${logoTransformStyle}">${urls.map(u => `<img src="${u}" style="${logoImgStyle}" class="object-contain" />`).join("")}</div>`;
         }
         return `<div class="endorse-header-logo-draggable flex items-center gap-2 shrink-0" style="${logoTransformStyle}">
                <div style="width:${logoSizePx}px;height:${logoSizePx}px;" class="rounded-full border-2 border-blue-900 bg-blue-50 flex items-center justify-center text-[9px] font-extrabold text-blue-900">LTO</div>
@@ -1459,10 +1459,11 @@ function buildStandardLetterHeaderHtml(formOverride = null) {
         const rightHtml = rightLogos.length > 0 ? buildLogoGroupHtml(rightLogos) : `<div class="w-12 shrink-0"></div>`;
         return `<div class="flex items-center justify-between gap-4 ${padClass}">${leftHtml}${textBlockHtml}${rightHtml}</div>`;
     }
+    const outerJustify = textAlign === "center" ? "justify-center" : (textAlign === "right" ? "justify-end" : "justify-start");
     if (logoAlignment === "right") {
-        return `<div class="flex items-center justify-between gap-4 ${padClass}">${textBlockHtml}${buildLogoGroupHtml(logos)}</div>`;
+        return `<div class="flex items-center ${outerJustify} gap-3 ${padClass}">${textBlockHtml}${buildLogoGroupHtml(logos)}</div>`;
     }
-    return `<div class="flex items-center justify-start gap-4 ${padClass}">${buildLogoGroupHtml(logos)}${textBlockHtml}</div>`;
+    return `<div class="flex items-center ${outerJustify} gap-3 ${padClass}">${buildLogoGroupHtml(logos)}${textBlockHtml}</div>`;
 }
 
 function renderStandardEndorsementLetterHtml(dataMap, formOverride = null) {
@@ -1496,38 +1497,43 @@ function renderStandardEndorsementLetterHtml(dataMap, formOverride = null) {
         .join("");
 
     const sigBlock = dataMap.signatureBlock || `
-        <div class="text-[12px] text-black pl-8 mb-0.5">[SIGNED]</div>
-        <p class="font-bold uppercase text-[12px] text-black leading-tight">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
-        <p class="text-black text-[12px] leading-tight">${replaceEndorsementTokens(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle, dataMap)}</p>
-        <p class="text-black text-[12px] leading-tight">${replaceEndorsementTokens(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice, dataMap)}</p>
+        <div style="font-size:12pt;color:#000;padding-left:28px;margin-bottom:2px;">[SIGNED]</div>
+        <p style="font-weight:700;text-transform:uppercase;font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
+        <p style="font-size:12pt;color:#000;line-height:1.25;margin:0;">${replaceEndorsementTokens(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle, dataMap)}</p>
+        <p style="font-size:12pt;color:#000;line-height:1.25;margin:0;">${replaceEndorsementTokens(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice, dataMap)}</p>
     `;
 
     const showCauseHtml = (dataMap.includeShowCause !== false && String(formCfg.showCause || "").trim() !== "")
-        ? `<p class="text-justify leading-relaxed text-xs text-slate-900">${replaceEndorsementTokens(formCfg.showCause, dataMap)}</p>`
+        ? `<p style="text-align:justify;line-height:1.35;font-size:12pt;color:#000;margin:0 0 12px 0;">${replaceEndorsementTokens(formCfg.showCause, dataMap)}</p>`
+        : "";
+
+    const officeSubLine = (dataMap.officeName && dataMap.officeName.toLowerCase() !== String(dataMap.agencyName || "").toLowerCase())
+        ? `<p style="margin:0;line-height:1.25;">${dataMap.officeName}</p>`
         : "";
 
     return `
-        <div class="page-break-inside-avoid space-y-4">
+        <div class="page-break-inside-avoid" style="font-family:Arial,Helvetica,sans-serif;font-size:12pt;color:#000;line-height:1.35;">
             ${headerHtml}
-            <p class="text-xs text-slate-800 pt-1">${replaceEndorsementTokens(formCfg.letterDate, dataMap)}</p>
-            <div class="space-y-0.5 text-xs text-slate-900">
-                <p class="font-extrabold uppercase">${dataMap.chiefName}</p>
-                <p>${dataMap.chiefPosition}</p>
-                <p>${dataMap.agencyName}</p>
-                <p>${dataMap.officeAddress}</p>
+            <p style="font-size:12pt;color:#000;margin:14px 0 14px 0;">${replaceEndorsementTokens(formCfg.letterDate, dataMap)}</p>
+            <div style="font-size:12pt;color:#000;line-height:1.25;margin-bottom:14px;">
+                <p style="font-weight:700;text-transform:uppercase;margin:0;">${dataMap.chiefName}</p>
+                <p style="margin:0;">${dataMap.chiefPosition}</p>
+                ${officeSubLine}
+                <p style="margin:0;">${dataMap.agencyName}</p>
+                <p style="margin:0;">${dataMap.officeAddress}</p>
             </div>
-            <p class="text-xs text-slate-900">${replaceEndorsementTokens(formCfg.salutation, dataMap)}</p>
-            <p class="text-justify leading-relaxed text-xs text-slate-900">${replaceEndorsementTokens(formCfg.opening, dataMap)}</p>
+            <p style="font-size:12pt;color:#000;margin:0 0 14px 0;">${replaceEndorsementTokens(formCfg.salutation, dataMap)}</p>
+            <p style="text-align:justify;line-height:1.35;font-size:12pt;color:#000;margin:0 0 12px 0;">${replaceEndorsementTokens(formCfg.opening, dataMap)}</p>
             ${showCauseHtml}
-            <p class="text-justify leading-relaxed text-xs text-slate-900">${replaceEndorsementTokens(formCfg.deadline, dataMap)}</p>
-            <div class="space-y-3 text-xs text-slate-900">${furnishedReqParagraphs}</div>
-            <div class="pt-3 text-xs text-slate-900">
-                <p>${replaceEndorsementTokens(formCfg.closing, dataMap)}</p>
-                <div class="pt-5">${sigBlock}</div>
+            <p style="text-align:justify;line-height:1.35;font-size:12pt;color:#000;margin:0 0 12px 0;">${replaceEndorsementTokens(formCfg.deadline, dataMap)}</p>
+            <div style="font-size:12pt;color:#000;">${furnishedReqParagraphs.replace(/<p /g, '<p style="text-align:justify;line-height:1.35;font-size:12pt;color:#000;margin:0 0 12px 0;" ')}</div>
+            <div style="padding-top:6px;font-size:12pt;color:#000;">
+                <p style="margin:0 0 18px 0;">${replaceEndorsementTokens(formCfg.closing, dataMap)}</p>
+                <div style="padding-top:10px;">${sigBlock}</div>
             </div>
-            <div class="pt-4">
-                <p class="text-[9.5px] text-black mb-1">Copy furnished:</p>
-                <ul class="list-disc pl-6 space-y-1">${furnishedHtml}</ul>
+            <div style="padding-top:16px;">
+                <p style="font-size:9pt;color:#000;margin:0 0 4px 0;">Copy furnished:</p>
+                <ul class="list-disc pl-6 space-y-1" style="font-size:9pt;color:#000;">${furnishedHtml}</ul>
             </div>
         </div>
         ${dataMap.attachmentHtml || ""}
@@ -1542,7 +1548,7 @@ function renderEndorseLogoPreviews() {
         const url = String(f[`logo${slot}Url`] || "").trim();
         box.innerHTML = url
             ? `<img src="${url}" class="h-7 w-auto bg-white rounded p-0.5 border border-slate-700" /><button type="button" onclick="removeEndorseLogo(${slot})" class="text-[10px] text-rose-400 hover:text-rose-300 underline cursor-pointer">Remove</button>`
-            : `<span class="text-[10px] text-slate-500">Default / Report Logo</span>`;
+            : `<span class="text-[10px] text-slate-500">No Logo</span>`;
     });
 }
 
@@ -1550,13 +1556,27 @@ function handleEndorseLogoUpload(event, slot) {
     const file = event?.target?.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-        const f = getEndorsementFormConfig();
-        f[`logo${slot}Url`] = String(reader.result || "");
-        AppState.settings.endorsementForm = f;
-        persistLocalSettingsCache();
-        renderEndorseLogoPreviews();
-        updateTemplateLivePreview();
+    reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxH = 140;
+            const scale = img.height > maxH ? (maxH / img.height) : 1;
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/png', 0.9);
+            const f = getEndorsementFormConfig();
+            f[`logo${slot}Url`] = dataUrl;
+            AppState.settings.endorsementForm = f;
+            persistLocalSettingsCache();
+            renderEndorseLogoPreviews();
+            renderEndorseHeaderLivePreview();
+            updateTemplateLivePreview();
+            showToast(`Endorsement Logo ${slot} loaded. Click Save Endorsement Header to sync.`);
+        };
+        img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
 }
@@ -1569,6 +1589,7 @@ function removeEndorseLogo(slot) {
     if (inp) inp.value = "";
     persistLocalSettingsCache();
     renderEndorseLogoPreviews();
+    renderEndorseHeaderLivePreview();
     updateTemplateLivePreview();
 }
 
@@ -1580,6 +1601,7 @@ function onEndorseLogoSliderChange() {
     if (document.getElementById("tplLogoOffsetYVal")) document.getElementById("tplLogoOffsetYVal").textContent = `${offY}px`;
     if (document.getElementById("tplLogoSizePxVal")) document.getElementById("tplLogoSizePxVal").textContent = `${sizePx}px`;
     syncFormTemplateFields();
+    renderEndorseHeaderLivePreview();
 }
 
 function resetEndorseLogoPosition() {
@@ -1589,13 +1611,85 @@ function resetEndorseLogoPosition() {
     onEndorseLogoSliderChange();
 }
 
+function openEndorseHeaderConfigModal() {
+    populateEndorsementFormInputs();
+    renderEndorseHeaderLivePreview();
+    const modal = document.getElementById("endorseHeaderConfigModal");
+    if (modal) modal.style.display = "flex";
+}
+
+function closeEndorseHeaderConfigModal() {
+    const modal = document.getElementById("endorseHeaderConfigModal");
+    if (modal) modal.style.display = "none";
+}
+
+function saveEndorseHeaderConfigModal() {
+    syncFormTemplateFields();
+    persistLocalSettingsCache();
+    saveAllSettingsToCloud(true);
+    closeEndorseHeaderConfigModal();
+    showToast("Endorsement letter header & logos saved.");
+}
+
+function renderEndorseHeaderLivePreview() {
+    const box = document.getElementById("endorseHeaderLivePreviewBox");
+    if (!box) return;
+    const f = getEndorsementFormConfig();
+    const draftOverride = {
+        headerRepublic: document.getElementById("tplHdrRepublic")?.value ?? f.headerRepublic ?? "Republic of the Philippines",
+        headerDepartment: document.getElementById("tplHdrDept")?.value ?? f.headerDepartment ?? "Department of Transportation",
+        headerAgency: document.getElementById("tplHdrAgency")?.value ?? f.headerAgency ?? "LAND TRANSPORTATION OFFICE",
+        headerOffice: document.getElementById("tplHdrOffice")?.value ?? f.headerOffice ?? "",
+        logoAlignment: document.getElementById("tplLogoAlignment")?.value ?? f.logoAlignment ?? "left",
+        headerTextAlign: document.getElementById("tplHeaderTextAlign")?.value ?? f.headerTextAlign ?? "left",
+        headerSpacing: document.getElementById("tplHeaderSpacing")?.value ?? f.headerSpacing ?? "standard",
+        logoOffsetX: parseInt(document.getElementById("tplLogoOffsetX")?.value || "0", 10) || 0,
+        logoOffsetY: parseInt(document.getElementById("tplLogoOffsetY")?.value || "0", 10) || 0,
+        logoSizePx: parseInt(document.getElementById("tplLogoSizePx")?.value || "48", 10) || 48
+    };
+    const boxWidth = Math.max(320, box.clientWidth - 24);
+    const letterContentWidth = 640;
+    const previewZoom = Math.min(1, +(boxWidth / letterContentWidth).toFixed(3));
+    box.innerHTML = `<div style="width:${letterContentWidth}px;zoom:${previewZoom};margin:0 auto;">${buildStandardLetterHeaderHtml(draftOverride)}</div>`;
+    box.querySelectorAll(".endorse-header-logo-draggable").forEach(el => {
+        el.style.cursor = "grab";
+        el.title = "Drag to slide logo position";
+        el.addEventListener("mousedown", (ev) => {
+            ev.preventDefault();
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const baseX = parseInt(document.getElementById("tplLogoOffsetX")?.value || "0", 10) || 0;
+            const baseY = parseInt(document.getElementById("tplLogoOffsetY")?.value || "0", 10) || 0;
+            el.style.cursor = "grabbing";
+            const onMove = (moveEv) => {
+                const nx = Math.max(-150, Math.min(240, Math.round(baseX + (moveEv.clientX - startX))));
+                const ny = Math.max(-40, Math.min(40, Math.round(baseY + (moveEv.clientY - startY))));
+                if (document.getElementById("tplLogoOffsetX")) document.getElementById("tplLogoOffsetX").value = String(nx);
+                if (document.getElementById("tplLogoOffsetY")) document.getElementById("tplLogoOffsetY").value = String(ny);
+                if (document.getElementById("tplLogoOffsetXVal")) document.getElementById("tplLogoOffsetXVal").textContent = `${nx}px`;
+                if (document.getElementById("tplLogoOffsetYVal")) document.getElementById("tplLogoOffsetYVal").textContent = `${ny}px`;
+                box.querySelectorAll(".endorse-header-logo-draggable").forEach(node => {
+                    node.style.transform = `translate(${nx}px, ${ny}px)`;
+                });
+            };
+            const onUp = () => {
+                document.removeEventListener("mousemove", onMove);
+                document.removeEventListener("mouseup", onUp);
+                el.style.cursor = "grab";
+                syncFormTemplateFields();
+            };
+            document.addEventListener("mousemove", onMove);
+            document.addEventListener("mouseup", onUp);
+        });
+    });
+}
+
 function populateEndorsementFormInputs() {
     const f = getEndorsementFormConfig();
-    const repCfg = AppState.settings.reportConfig || {};
     const map = {
-        tplHdrRepublic: f.headerRepublic || repCfg.republic || "Republic of the Philippines",
-        tplHdrDept: f.headerDepartment || repCfg.department || "Department of Transportation",
-        tplHdrAgency: f.headerAgency || repCfg.agency || "LAND TRANSPORTATION OFFICE",
+        tplHdrRepublic: f.headerRepublic || "Republic of the Philippines",
+        tplHdrDept: f.headerDepartment || "Department of Transportation",
+        tplHdrAgency: f.headerAgency || "LAND TRANSPORTATION OFFICE",
         tplHdrOffice: f.headerOffice || "",
         tplLogoAlignment: f.logoAlignment || "left",
         tplHeaderTextAlign: f.headerTextAlign || "left",
@@ -2233,10 +2327,18 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
         ticketTypes: mergedTicketTypes,
         actionsTaken: mergedActionsTaken,
         statuses: mergedStatuses,
-        endorsementForm: {
-            ...(base.endorsementForm || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS),
-            ...(inc.endorsementForm || {})
-        },
+        endorsementForm: (() => {
+            const mergedEndorse = {
+                ...(base.endorsementForm || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS),
+                ...(inc.endorsementForm || {})
+            };
+            if (!forceReplaceFromCloud) {
+                if (!mergedEndorse.logo1Url && base.endorsementForm?.logo1Url) mergedEndorse.logo1Url = base.endorsementForm.logo1Url;
+                if (!mergedEndorse.logo2Url && base.endorsementForm?.logo2Url) mergedEndorse.logo2Url = base.endorsementForm.logo2Url;
+                if (!mergedEndorse.logo3Url && base.endorsementForm?.logo3Url) mergedEndorse.logo3Url = base.endorsementForm.logo3Url;
+            }
+            return mergedEndorse;
+        })(),
         endorsementDocxTemplateHtml: inc.endorsementDocxTemplateHtml !== undefined ? String(inc.endorsementDocxTemplateHtml || '') : String(base.endorsementDocxTemplateHtml || ''),
         endorsementDocxFileName: inc.endorsementDocxFileName !== undefined ? String(inc.endorsementDocxFileName || '') : String(base.endorsementDocxFileName || ''),
         userPortalSchedules: {
@@ -5595,6 +5697,15 @@ function deleteDirectoryItem(idx) {
 }
 
 
+function sanitizeDocxTemplateHtml(html) {
+    let cleaned = String(html || '');
+    // Strip embedded/hidden Word images (e.g., old attachments, shapes, or header logos)
+    cleaned = cleaned.replace(/<img\b[^>]*>/gi, '');
+    // Remove paragraphs that became empty after stripping images
+    cleaned = cleaned.replace(/<p\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/p>/gi, '');
+    return cleaned.trim();
+}
+
 function renderDocxEndorsementTemplateHtml(templateHtml, data) {
     const enrichedData = {
         ...(data || {}),
@@ -5602,7 +5713,7 @@ function renderDocxEndorsementTemplateHtml(templateHtml, data) {
     };
     const filledHtml = replaceEndorsementTokens(templateHtml || '', enrichedData);
     return `
-        <div class="space-y-2 text-[12px] leading-relaxed text-slate-900">
+        <div class="docx-endorsement-body space-y-3" style="font-family:Arial,Helvetica,sans-serif;font-size:12pt;line-height:1.35;color:#000000;text-align:justify;">
             ${filledHtml}
         </div>
         ${data && data.attachmentHtml ? data.attachmentHtml : ''}
@@ -5625,8 +5736,15 @@ async function handleDocxTemplateUpload(event) {
             htmlContent = (bodyMatch ? bodyMatch[1] : rawHtml).trim();
         } else {
             const arrayBuffer = await file.arrayBuffer();
-            const result = await mammoth.convertToHtml({ arrayBuffer });
-            htmlContent = (result && result.value ? result.value : '').trim();
+            const result = await mammoth.convertToHtml(
+                { arrayBuffer },
+                {
+                    convertImage: mammoth.images.imgElement(function () {
+                        return Promise.resolve({ src: '' });
+                    })
+                }
+            );
+            htmlContent = sanitizeDocxTemplateHtml(result && result.value ? result.value : '');
         }
         if (!htmlContent) {
             showSystemAlert("Empty Template", "The selected .docx file appears to be empty.", "⚠️");
@@ -5665,7 +5783,6 @@ function syncDocxTemplateEditor() {
 
 function renderTemplateEditorUI() {
     getEndorsementFormConfig();
-    populateEndorsementFormInputs();
 
     const hasDocx = !!(AppState.settings.endorsementDocxTemplateHtml && AppState.settings.endorsementDocxTemplateHtml.trim());
     const banner = document.getElementById('tplDocxStatusBanner');
@@ -5673,13 +5790,17 @@ function renderTemplateEditorUI() {
     const removeBtn = document.getElementById('btnRemoveDocxTemplate');
     const docxWrap = document.getElementById('tplDocxEditorWrap');
     const docxEditor = document.getElementById('tplDocxEditor');
-    const stdWrap = document.getElementById('tplStandardFieldsWrap');
+    const emptyPrompt = document.getElementById('tplEmptyUploadPrompt');
 
     if (banner) banner.classList.toggle('hidden', !hasDocx);
-    if (fileLabel) fileLabel.textContent = AppState.settings.endorsementDocxFileName || 'Imported Template.docx';
+    if (fileLabel) fileLabel.textContent = AppState.settings.endorsementDocxFileName || 'Uploaded Template';
     if (removeBtn) removeBtn.classList.toggle('hidden', !hasDocx);
     if (docxWrap) docxWrap.classList.toggle('hidden', !hasDocx);
-    if (stdWrap) stdWrap.classList.toggle('hidden', hasDocx);
+    if (emptyPrompt) emptyPrompt.classList.toggle('hidden', hasDocx);
+    if (hasDocx && /\.docx$/i.test(AppState.settings.endorsementDocxFileName || '') && /<img\b/i.test(AppState.settings.endorsementDocxTemplateHtml || '')) {
+        AppState.settings.endorsementDocxTemplateHtml = sanitizeDocxTemplateHtml(AppState.settings.endorsementDocxTemplateHtml);
+        persistLocalSettingsCache();
+    }
     if (hasDocx && docxEditor && document.activeElement !== docxEditor) {
         docxEditor.innerHTML = AppState.settings.endorsementDocxTemplateHtml;
     }
@@ -5785,7 +5906,28 @@ function renderUsersTable() {
         return;
     }
 
-    AppState.users.forEach((u, idx) => {
+    const q = (document.getElementById('userSearchInput')?.value || '').trim().toLowerCase();
+    const filteredUsers = AppState.users
+        .map((u, idx) => ({ u, idx }))
+        .filter(({ u }) => {
+            if (!q) return true;
+            const hay = [
+                u.username,
+                u.name,
+                u.email,
+                u.role,
+                u.defaultPortal,
+                u.scheduledPortal
+            ].map(x => String(x || '').toLowerCase()).join(' ');
+            return hay.includes(q);
+        });
+
+    if (filteredUsers.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 text-xs">No user accounts match "<strong>${escapeHtml(q)}</strong>".</td></tr>`;
+        return;
+    }
+
+    filteredUsers.forEach(({ u, idx }) => {
         const tr = document.createElement('tr');
         const roleColor = u.role === 'Super Admin' ? 'bg-amber-500/20 text-amber-400 border-amber-500/30' : 'bg-blue-500/20 text-blue-400 border-blue-500/30';
         const colorBadge = u.logColor && u.logColor !== 'Default' ? `<span class="inline-block w-4 h-4 rounded-full border border-slate-600 align-middle" style="background:${u.logColor}"></span> ${u.logColor}` : 'Default';
@@ -5809,7 +5951,10 @@ function renderUsersTable() {
 
         tr.innerHTML = `
             <td class="font-bold text-white">${escapeHtml(u.username)}</td>
-            <td>${escapeHtml(u.name || u.username)}</td>
+            <td>
+                <div>${escapeHtml(u.name || u.username)}</div>
+                ${u.email ? `<div class="text-[10px] text-sky-400/90 font-mono">${escapeHtml(u.email)}</div>` : ''}
+            </td>
             <td><span class="px-2 py-0.5 rounded text-[10px] font-extrabold border ${roleColor}">${escapeHtml(u.role || 'Admin')}</span></td>
             <td><span class="font-mono text-sky-400">${escapeHtml(u.defaultPortal || 'Any')}</span>${schedLabel}</td>
             <td class="text-[11px] text-slate-300">${escapeHtml(privsStr)}</td>
@@ -5839,8 +5984,13 @@ function openUserModal(index = null) {
         document.getElementById('formUsername').value = u.username || '';
         document.getElementById('formUsername').readOnly = true;
         document.getElementById('formFullName').value = u.name || '';
+        if (document.getElementById('formUserEmail')) document.getElementById('formUserEmail').value = u.email || '';
         document.getElementById('formUserRole').value = u.role || 'Admin';
-        document.getElementById('formUserPass').value = u.pass || '';
+        if (document.getElementById('formUserPassGroup')) document.getElementById('formUserPassGroup').style.display = 'none';
+        if (document.getElementById('formUserPass')) {
+            document.getElementById('formUserPass').required = false;
+            document.getElementById('formUserPass').value = '';
+        }
         document.getElementById('formUserDefaultPortal').value = u.defaultPortal || '';
         if (document.getElementById('formUserScheduledPortal')) document.getElementById('formUserScheduledPortal').value = u.scheduledPortal || '';
         setSystemDateInputValue('formUserPortalStartDate', u.portalStartDate ? mmddyyyyToISO(u.portalStartDate) : '');
@@ -5863,8 +6013,13 @@ function openUserModal(index = null) {
         document.getElementById('formUsername').value = '';
         document.getElementById('formUsername').readOnly = false;
         document.getElementById('formFullName').value = '';
+        if (document.getElementById('formUserEmail')) document.getElementById('formUserEmail').value = '';
         document.getElementById('formUserRole').value = 'Admin';
-        document.getElementById('formUserPass').value = 'password123';
+        if (document.getElementById('formUserPassGroup')) document.getElementById('formUserPassGroup').style.display = 'block';
+        if (document.getElementById('formUserPass')) {
+            document.getElementById('formUserPass').required = true;
+            document.getElementById('formUserPass').value = 'password123';
+        }
         document.getElementById('formUserDefaultPortal').value = '';
         if (document.getElementById('formUserScheduledPortal')) document.getElementById('formUserScheduledPortal').value = '';
         setSystemDateInputValue('formUserPortalStartDate', '');
@@ -5894,8 +6049,9 @@ async function saveUserForm(e) {
     e.preventDefault();
     const username = document.getElementById('formUsername').value.trim();
     const name = document.getElementById('formFullName').value.trim();
+    const email = document.getElementById('formUserEmail')?.value.trim() || '';
     const role = document.getElementById('formUserRole').value;
-    const pass = document.getElementById('formUserPass').value.trim();
+    const passInputVal = document.getElementById('formUserPass')?.value.trim() || '';
     const defaultPortal = document.getElementById('formUserDefaultPortal').value;
     const scheduledPortal = document.getElementById('formUserScheduledPortal')?.value || '';
     const portalStartDate = document.getElementById('formUserPortalStartDate')?.value.trim() || '';
@@ -5917,7 +6073,9 @@ async function saveUserForm(e) {
 
     const editIdxStr = document.getElementById('editUserIndex').value;
     const editIdx = editIdxStr !== '' ? parseInt(editIdxStr, 10) : -1;
-    const userData = { username, name, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, canFollowups, logColor };
+    const existingPass = (editIdx >= 0 && AppState.users[editIdx]) ? (AppState.users[editIdx].pass || '') : '';
+    const pass = (editIdx >= 0 && AppState.users[editIdx]) ? existingPass : (passInputVal || 'password123');
+    const userData = { username, name, email, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, canFollowups, logColor };
 
     if (editIdx >= 0 && AppState.users[editIdx]) {
         AppState.users[editIdx] = userData;
@@ -10792,23 +10950,14 @@ function buildEndorsementAttachmentsHtml() {
     if (flattenedItems.length === 0) return '';
 
     if (layoutMode === 'stacked_same_page') {
-        const stackedCards = flattenedItems.map((item, idx) => `
-            <div class="border border-slate-300 rounded-lg p-2.5 bg-white space-y-1.5">
-                <div class="flex items-center justify-between text-[10px] font-bold text-slate-600 border-b border-slate-200 pb-1">
-                    <span>Attachment #${idx + 1}: ${escapeHtml(item.label)}</span>
-                </div>
-                <div class="flex justify-center">
-                    <img src="${item.src}" class="max-w-full max-h-[260px] w-auto h-auto object-contain rounded" />
-                </div>
+        const stackedCards = flattenedItems.map((item) => `
+            <div class="p-1.5 bg-white flex justify-center">
+                <img src="${item.src}" class="max-w-full max-h-[280px] w-auto h-auto object-contain rounded" />
             </div>
         `).join('');
 
         return `
             <div class="report-a4-page report-page-break" style="justify-content: flex-start; gap: 12px;">
-                <div class="border-b border-slate-300 pb-1.5 flex items-center justify-between">
-                    <span class="text-xs font-extrabold uppercase tracking-wider text-slate-800">Attached Supporting Documents (${flattenedItems.length})</span>
-                    <span class="text-[10px] font-mono text-slate-500">Supporting Document</span>
-                </div>
                 <div class="space-y-3">${stackedCards}</div>
             </div>
         `;
@@ -10818,23 +10967,14 @@ function buildEndorsementAttachmentsHtml() {
         let pagesHtml = '';
         for (let i = 0; i < flattenedItems.length; i += 2) {
             const pair = flattenedItems.slice(i, i + 2);
-            const pairCards = pair.map((item, idxInPair) => `
-                <div class="border border-slate-300 rounded-lg p-3 bg-white flex-1 flex flex-col justify-between gap-2">
-                    <div class="text-[10px] font-bold text-slate-700 border-b border-slate-200 pb-1">
-                        Attachment #${i + idxInPair + 1}: ${escapeHtml(item.label)}
-                    </div>
-                    <div class="flex-1 flex items-center justify-center overflow-hidden">
-                        <img src="${item.src}" class="max-w-full max-h-[340px] w-auto h-auto object-contain rounded" />
-                    </div>
+            const pairCards = pair.map((item) => `
+                <div class="p-2 bg-white flex-1 flex items-center justify-center overflow-hidden">
+                    <img src="${item.src}" class="max-w-full max-h-[380px] w-auto h-auto object-contain rounded" />
                 </div>
             `).join('');
 
             pagesHtml += `
                 <div class="report-a4-page report-page-break" style="gap: 14px;">
-                    <div class="border-b border-slate-300 pb-1.5 flex items-center justify-between">
-                        <span class="text-xs font-extrabold uppercase tracking-wider text-slate-800">Attached Supporting Documents</span>
-                        <span class="text-[10px] font-mono text-slate-500">Supporting Document</span>
-                    </div>
                     <div class="flex-1 flex flex-col gap-3">${pairCards}</div>
                 </div>
             `;
@@ -10842,14 +10982,10 @@ function buildEndorsementAttachmentsHtml() {
         return pagesHtml;
     }
 
-    return flattenedItems.map((item, idx) => `
-        <div class="report-a4-page report-page-break" style="justify-content: flex-start; gap: 14px;">
-            <div class="border-b border-slate-300 pb-1.5 flex items-center justify-between">
-                <span class="text-xs font-extrabold uppercase tracking-wider text-slate-800">Attachment #${idx + 1}: ${escapeHtml(item.label)}</span>
-                <span class="text-[10px] font-mono text-slate-500">Supporting Document</span>
-            </div>
+    return flattenedItems.map((item) => `
+        <div class="report-a4-page report-page-break" style="justify-content: center;">
             <div class="flex-1 flex items-center justify-center">
-                <img src="${item.src}" class="max-w-full max-h-[820px] w-auto h-auto object-contain rounded border border-slate-200" />
+                <img src="${item.src}" class="max-w-full max-h-[880px] w-auto h-auto object-contain rounded" />
             </div>
         </div>
     `).join('');
@@ -11000,7 +11136,8 @@ function onRegionDirectorySelect(idxStr) {
     const idx = parseInt(idxStr, 10);
     const d = AppState.directory[idx];
     if (!d) return;
-    document.getElementById('endAgencyName').value = `Land Transportation Office – ${d.code || d.office}`;
+    const agencyCode = (d.code && d.code !== '-') ? d.code : ((d.office && d.office !== '-') ? d.office : '');
+    document.getElementById('endAgencyName').value = agencyCode ? `Land Transportation Office – ${agencyCode}` : 'Land Transportation Office';
     document.getElementById('endOfficeAddress').value = d.address || '';
     document.getElementById('endEmailAddress').value = d.email || '';
     document.getElementById('endRdmpaoEmail').value = d.email || '';
@@ -11092,8 +11229,12 @@ function generateEndorsementLetter(e) {
             : 'Director';
     }
     const salutationTitle = escapeHtml(computedSalutationTitle);
-    const nameParts = chiefNameRaw.replace(/^(ATTY\.|ENGR\.|DIR\.|MR\.|MS\.|MRS\.)\s+/i, '').trim().split(/\s+/);
-    const chiefLastRaw = nameParts.length > 0 ? nameParts[nameParts.length - 1] : chiefNameRaw;
+    const nameParts = chiefNameRaw
+        .replace(/^(ATTY\.|ENGR\.|DIR\.|MR\.|MS\.|MRS\.)\s+/i, '')
+        .replace(/,?\s+\b(JR\.?|SR\.?|II|III|IV|V)$/i, '')
+        .trim()
+        .split(/\s+/);
+    const chiefLastRaw = nameParts.length > 0 ? nameParts[nameParts.length - 1].replace(/,+$/, '') : chiefNameRaw;
     const chiefLastName = escapeHtml(chiefLastRaw.charAt(0).toUpperCase() + chiefLastRaw.slice(1).toLowerCase());
 
     const fontFamily = document.getElementById('endFontFamily')?.value || 'font-arial';
@@ -11127,14 +11268,14 @@ function generateEndorsementLetter(e) {
 
     const formCfg = getEndorsementFormConfig();
     const signatureBlock = sigType === 'esign'
-        ? `<div class="text-[12px] text-black pl-8 mb-0.5">[SIGNED]</div>
-           <p class="font-bold uppercase text-[12px] text-black leading-tight">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
-           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
-           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`
-        : `<div class="h-12"></div>
-           <p class="font-bold uppercase text-[12px] text-black leading-tight">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
-           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
-           <p class="text-black text-[12px] leading-tight">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`;
+        ? `<div style="font-size:12pt;color:#000;padding-left:28px;margin-bottom:2px;">[SIGNED]</div>
+           <p style="font-weight:700;text-transform:uppercase;font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
+           <p style="font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
+           <p style="font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`
+        : `<div style="height:44px;"></div>
+           <p style="font-weight:700;text-transform:uppercase;font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigName || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigName)}</p>
+           <p style="font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigTitle || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigTitle)}</p>
+           <p style="font-size:12pt;color:#000;line-height:1.25;margin:0;">${escapeHtml(formCfg.sigOffice || STANDARD_ENDORSEMENT_TEMPLATE_FIELDS.sigOffice)}</p>`;
 
     const selectedRegionObj = AppState.directory[parseInt(document.getElementById('endOfficeSelect')?.value || '0', 10)] || {};
 
@@ -11212,6 +11353,7 @@ document.addEventListener('keydown', (e) => {
             'endorsePreviewModal',
             'endorseModal',
             'reportConfigModal',
+            'endorseHeaderConfigModal',
             'snippetModal',
             'directoryModal',
             'officialModal',
@@ -11785,8 +11927,9 @@ async function exportEndorsementToPdfDirect(btnEl) {
         host.style.position = "fixed";
         host.style.left = "-99999px";
         host.style.top = "0";
-        host.style.width = "900px";
+        host.style.width = "1280px";
         host.style.background = "#ffffff";
+        host.style.padding = "0";
         host.style.zIndex = "-1";
         document.body.appendChild(host);
 
@@ -11802,7 +11945,9 @@ async function exportEndorsementToPdfDirect(btnEl) {
         for (let i = 0; i < targets.length; i++) {
             const el = targets[i];
             const prevBg = el.style.background;
+            const prevZoom = el.style.zoom;
             el.style.background = "#ffffff";
+            el.style.zoom = "1";
             el.style.width = "840px";
             el.style.maxWidth = "840px";
             el.style.boxShadow = "none";
@@ -11815,6 +11960,7 @@ async function exportEndorsementToPdfDirect(btnEl) {
             });
 
             el.style.background = prevBg;
+            el.style.zoom = prevZoom;
 
             if (!pdf) {
                 pdf = new jsPDF({ orientation: "p", unit: "in", format: [dimsIn.w, dimsIn.h] });
@@ -11822,7 +11968,7 @@ async function exportEndorsementToPdfDirect(btnEl) {
                 pdf.addPage([dimsIn.w, dimsIn.h], "p");
             }
 
-            const marginIn = 0.25;
+            const marginIn = 0.35;
             const availW = dimsIn.w - marginIn * 2;
             const availH = dimsIn.h - marginIn * 2;
             const imgRatio = canvas.width / canvas.height;
