@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzTVX4jFj7vR2MIe3dG0Nx5avAUtP2VC9Lg_xLqajkKlS6BBMViF5HCuU6J1TbzYipn/exec";
-const APP_BUILD_VERSION = "20261204v99";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
+const APP_BUILD_VERSION = "20261204v100";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3032,8 +3032,9 @@ async function handleIncomingSuperSyncIfNeeded(cloudSettings) {
 }
 
 async function syncSharedCloudSettingsQuietly() {
-    if (settingsHasUnsavedChanges || hasPendingSettingsSync() || activeCloudWriteCount > 0) return false;
-    if (Date.now() - lastCloudWriteAt < 4000) return false;
+    if (activeCloudWriteCount > 0) return false;
+    if (Date.now() - lastCloudWriteAt < 3500) return false;
+    const deferRegularMerge = !!(settingsHasUnsavedChanges || hasPendingSettingsSync());
     const scriptUrl = getActiveSettingsAppsScriptUrl();
     const cachedGetAct = localStorage.getItem(LAST_WORKING_GET_SETTINGS_ACTION_KEY);
     const getActions = Array.from(new Set([cachedGetAct, "getSettings", "loadSettings", "readSettings", "fetchSettings"].filter(Boolean)));
@@ -3055,6 +3056,7 @@ async function syncSharedCloudSettingsQuietly() {
                 const cloudSheetVal = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
                 const hasSharedLogsTabUpdate = !!(cloudSheetVal && cloudSheetVal !== prevSheet);
                 const superSyncApplied = await handleIncomingSuperSyncIfNeeded(cloudSettings);
+                if (deferRegularMerge && !superSyncApplied) return false;
                 const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
                 if (superSyncApplied || hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs)) {
                     if (!superSyncApplied) {
@@ -3556,15 +3558,16 @@ async function fetchAllCloudData() {
     }
     updateSyncStatusBadge("syncing", "🔄 Cloud: Syncing... 0%");
     try {
-        const [, , logsOk] = await Promise.all([
-            fetchSettingsFromCloud({ skipRender: true }).finally(tickManualPct),
-            fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct),
-            fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct),
-            fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct)
-        ]);
-        if (loadPendingSyncQueue().length > 0 || hasPendingSettingsSync()) {
+        if (loadPendingSyncQueue().length > 0) {
             await flushPendingSyncQueue(false);
         }
+        if (hasPendingSettingsSync()) {
+            await saveAllSettingsToCloud(true, { skipUiRefresh: true });
+        }
+        await fetchSettingsFromCloud({ skipRender: true }).finally(tickManualPct);
+        await fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct);
+        const logsOk = await fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct);
+        await fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct);
         applyThemeMode(getCurrentColorMode());
     applySystemBranding();
         checkScheduledPortalAssignment();
@@ -3703,14 +3706,26 @@ async function executeSuperAdminForceRefreshAll() {
         showSystemAlert("Access Restricted", "Only Super Admin can force refresh all online accounts.", "🔒");
         return;
     }
+    if (isSuperSyncing || isManualCloudSyncing) {
+        showToast("Sync is already in progress. Please wait a moment...");
+        return;
+    }
+    isSuperSyncing = true;
     const btn = document.getElementById('btnForceRefreshAll');
     const origHtml = btn ? btn.innerHTML : '';
     if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<span>📡</span> <span>Sending 25%...</span>';
+        btn.innerHTML = '<span>📡</span> <span>Sending 20%...</span>';
     }
-    updateSyncStatusBadge("syncing", "📡 Force Refresh... 25%");
+    updateSyncStatusBadge("syncing", "📡 Force Refresh... 20%");
     try {
+        if (loadPendingSyncQueue().length > 0) {
+            await Promise.race([
+                flushPendingSyncQueue(false),
+                new Promise(resolve => setTimeout(resolve, 6000))
+            ]);
+        }
+
         const nowTs = Date.now();
         AppState.settings._forceReloadAt = nowTs;
         AppState.settings._forceReloadBy = currentUser.name || currentUser.username || "Super Admin";
@@ -3721,42 +3736,43 @@ async function executeSuperAdminForceRefreshAll() {
         localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(nowTs));
         localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(nowTs));
 
-        if (loadPendingSyncQueue().length > 0) {
-            await Promise.race([
-                flushPendingSyncQueue(false),
-                new Promise(resolve => setTimeout(resolve, 6000))
-            ]);
-        }
-        if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 65%...</span>';
-        updateSyncStatusBadge("syncing", "📡 Force Refresh... 65%");
+        if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 55%...</span>';
+        updateSyncStatusBadge("syncing", "📡 Force Refresh... 55%");
 
-        const [settingsOk, usersOk] = await Promise.race([
-            Promise.all([
-                saveAllSettingsToCloud(true),
-                saveUsersStorage().catch(() => false)
-            ]),
-            new Promise(resolve => setTimeout(() => resolve([false, false]), 18000))
-        ]);
+        // Sequential POSTs so Google Apps Script ScriptLock never collides
+        let settingsOk = await saveAllSettingsToCloud(true);
+        if (!settingsOk) {
+            settingsOk = await saveAllSettingsToCloud(true);
+        }
+
+        if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 80%...</span>';
+        updateSyncStatusBadge("syncing", "📡 Force Refresh... 80%");
+
+        const usersOk = await saveUsersStorage().catch(() => false);
+        await fetchFromGoogleSheets({ skipRender: false }).catch(() => false);
 
         if (btn) btn.innerHTML = '<span>📡</span> <span>Done 100%</span>';
-        updateSyncStatusBadge(settingsOk && usersOk ? "synced" : "error", settingsOk ? "✅ Cloud: Broadcast 100%" : "⚠️ Cloud: Check Sync");
+        updateSyncStatusBadge(settingsOk ? "synced" : "error", settingsOk ? "✅ Cloud: Broadcast 100%" : "⚠️ Cloud: Check Sync");
 
         if (settingsOk) {
             showCloudSyncSuccessBanner(
                 "📡 Force Refresh Broadcast Sent",
-                "All online admin accounts will automatically sync & reload within a few seconds."
+                usersOk
+                    ? "All online admin accounts will automatically sync & reload within a few seconds."
+                    : "Settings broadcast sent (users sync had a minor delay)."
             );
             showToast("📡 Force Refresh sent to all online accounts!");
         } else {
-            showToast("⚠️ Could not broadcast Force Refresh to cloud.");
+            showToast("⚠️ Could not broadcast Force Refresh to cloud: " + (lastSettingsSyncError || "Check connection"));
         }
     } finally {
+        isSuperSyncing = false;
         setTimeout(() => {
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = origHtml;
             }
-            updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+            updateSyncStatusBadge(loadPendingSyncQueue().length > 0 || hasPendingSettingsSync() ? "queued" : "synced");
         }, 1200);
     }
 }
@@ -4157,17 +4173,28 @@ function buildCloudSafeSettingsPayload(rawSettings) {
     if (Array.isArray(clone.pendingTicketEdits) && clone.pendingTicketEdits.length > 25) {
         clone.pendingTicketEdits = clone.pendingTicketEdits.slice(-25);
     }
+    if (JSON.stringify(clone).length > 46000) {
+        clone.editApprovalNotifications = [];
+        clone.pendingTicketEdits = [];
+    }
     if (JSON.stringify(clone).length > 46000 && clone.reportConfig) {
         ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
             const v = String(clone.reportConfig[k] || "");
-            if (v.startsWith("data:image/") && v.length > 12000) {
+            if (v.startsWith("data:image/") && v.length > 10000) {
                 clone.reportConfig[k] = "";
             }
         });
     }
-    if (JSON.stringify(clone).length > 46000) {
-        clone.editApprovalNotifications = [];
-        clone.pendingTicketEdits = [];
+    if (JSON.stringify(clone).length > 46000 && clone.endorsementForm) {
+        ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
+            const v = String(clone.endorsementForm[k] || "");
+            if (v.startsWith("data:image/") && v.length > 10000) {
+                clone.endorsementForm[k] = "";
+            }
+        });
+    }
+    if (JSON.stringify(clone).length > 46000 && clone.endorsementDocxTemplateHtml) {
+        clone.endorsementDocxTemplateHtml = String(clone.endorsementDocxTemplateHtml).replace(/<img\b[^>]*>/gi, "");
     }
     return clone;
 }
