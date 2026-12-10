@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261210v106";
+const APP_BUILD_VERSION = "20261210v108";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2886,22 +2886,30 @@ function updateUIPrivileges() {
     if (btnForceRefreshAll) btnForceRefreshAll.style.display = isSuperAdmin() ? 'inline-flex' : 'none';
 }
 
-function toggleGlobalResponderClipboard(enabled) {
+async function toggleGlobalResponderClipboard(enabled) {
     AppState.settings.enableResponderClipboard = !!enabled;
     persistLocalSettingsCache();
     updateUIPrivileges();
-    markSettingsDirty(true);
-    saveAllSettingsToCloud(true);
-    showToast(enabled ? "Responder Clipboard enabled for all users." : "Responder Clipboard turned OFF for all users.");
+    const synced = await saveAllSettingsToCloud(true);
+    if (synced) {
+        markSettingsDirty(false);
+        showToast(enabled ? "Responder Clipboard enabled for all users." : "Responder Clipboard turned OFF for all users.");
+    } else {
+        showToast("⚠️ Saved locally, but failed to sync to cloud: " + (lastSettingsSyncError || "Check connection"), "error");
+    }
 }
 
-function toggleGlobalFollowupsTab(enabled) {
+async function toggleGlobalFollowupsTab(enabled) {
     AppState.settings.enableFollowupsTab = !!enabled;
     persistLocalSettingsCache();
     updateUIPrivileges();
-    markSettingsDirty(true);
-    saveAllSettingsToCloud(true);
-    showToast(enabled ? "For Follow-ups tab enabled for all users." : "For Follow-ups tab turned OFF for all users.");
+    const synced = await saveAllSettingsToCloud(true);
+    if (synced) {
+        markSettingsDirty(false);
+        showToast(enabled ? "For Follow-ups tab enabled for all users." : "For Follow-ups tab turned OFF for all users.");
+    } else {
+        showToast("⚠️ Saved locally, but failed to sync to cloud: " + (lastSettingsSyncError || "Check connection"), "error");
+    }
 }
 
 function loadPendingSyncQueue() {
@@ -5058,7 +5066,8 @@ async function saveUsersStorage() {
         const resp = await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ action: "saveUsers", sheet: usersSheet, users: AppState.users })
+            body: JSON.stringify({ action: "saveUsers", sheet: usersSheet, users: AppState.users }),
+            timeoutMs: 20000
         }, 2);
         const rawText = await resp.text();
         let resData = {};
@@ -6689,13 +6698,20 @@ async function saveUserForm(e) {
     const pass = (editIdx >= 0 && AppState.users[editIdx]) ? (overridePass !== '' ? overridePass : existingPass) : (passInputVal || 'password123');
     const userData = { username, name, email, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, canFollowups, logColor };
 
-    if (editIdx >= 0 && AppState.users[editIdx]) {
-        AppState.users[editIdx] = userData;
+    const matchedByUsernameIdx = AppState.users.findIndex(
+        u => String(u.username || '').trim().toLowerCase() === username.toLowerCase()
+    );
+    if (editIdx >= 0) {
+        const targetIdx = (AppState.users[editIdx] && String(AppState.users[editIdx].username || '').trim().toLowerCase() === username.toLowerCase())
+            ? editIdx
+            : matchedByUsernameIdx;
+        if (targetIdx >= 0 && AppState.users[targetIdx]) {
+            AppState.users[targetIdx] = userData;
+        } else {
+            AppState.users.push(userData);
+        }
     } else {
-        const duplicateIdx = AppState.users.findIndex(
-            u => String(u.username || '').trim() === username
-        );
-        if (duplicateIdx !== -1) {
+        if (matchedByUsernameIdx !== -1) {
             showSystemAlert("Error", `Username "${username}" already exists.`, "❌");
             return;
         }
@@ -6713,14 +6729,26 @@ async function saveUserForm(e) {
         portalStartTime,
         portalEndTime
     };
-    await saveUsersStorage();
-    await saveAllSettingsToCloud(true);
-    if (String(userData.username || '').trim() === String(currentUser.username || '').trim()) {
-        checkScheduledPortalAssignment();
+
+    const submitBtn = e.target?.querySelector('button[type="submit"]');
+    const origSubmitText = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+    try {
+        const usersSaved = await saveUsersStorage();
+        if (!usersSaved) {
+            showSystemAlert("Cloud Save Failed", "Could not save user changes to Google Sheets. Please check your connection and click Save again.", "⚠️");
+            return;
+        }
+        await saveAllSettingsToCloud(true);
+        if (String(userData.username || '').trim().toLowerCase() === String(currentUser.username || '').trim().toLowerCase()) {
+            checkScheduledPortalAssignment();
+        }
+        renderUsersTable();
+        closeUserModal();
+        showToast("User account saved & synced to Google Sheets.");
+    } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origSubmitText || 'Save User'; }
     }
-    renderUsersTable();
-    closeUserModal();
-    showToast("User account saved successfully.");
 }
 
 async function deleteUserAccount(idx) {
@@ -8822,10 +8850,11 @@ function isUnknownActionErrorMessage(msg) {
 }
 
 async function fetchWithRetry(url, options, maxRetries = 2) {
+    const reqTimeout = (options && options.timeoutMs) ? Number(options.timeoutMs) : 12000;
     let lastError;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-            const resp = await fetchWithTimeout(url, options, 12000);
+            const resp = await fetchWithTimeout(url, options, reqTimeout);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             return resp;
         } catch (err) {
@@ -10438,7 +10467,7 @@ function getEndorsementDeadlineInfo(ticket) {
 }
 
 function getOverdueEndorsedTicketsForCurrentUser() {
-    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const isPrivileged = typeof isSuperAdmin === 'function' && isSuperAdmin();
     const out = [];
     (AppState.tickets || []).forEach((t, idx) => {
         if (!isPrivileged && !isTicketOwnedByCurrentUser(t)) return;
@@ -10510,7 +10539,7 @@ function formatElapsedDuration(ms) {
 }
 
 function get24HourExpiredTicketsForCurrentUser(forceAllScope = null) {
-    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const isPrivileged = typeof isSuperAdmin === 'function' && isSuperAdmin();
     const useAll = forceAllScope !== null ? forceAllScope : isPrivileged;
     const now = Date.now();
     const out = [];
@@ -10531,7 +10560,7 @@ function get24HourExpiredTicketsForCurrentUser(forceAllScope = null) {
 }
 
 function getCombinedFollowupsList(scopeMode = null) {
-    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const isPrivileged = typeof isSuperAdmin === 'function' && isSuperAdmin();
     const useAll = isPrivileged && (scopeMode ? scopeMode === 'all' : true);
     const now = Date.now();
     const items = [];
@@ -10590,13 +10619,15 @@ function updateFollowupsBadgeAndView() {
 
 function renderFollowupsView() {
     const scopeSel = document.getElementById('followupsScopeSelect');
-    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const isPrivileged = typeof isSuperAdmin === 'function' && isSuperAdmin();
     if (scopeSel) {
         if (!isPrivileged) {
             scopeSel.value = 'my';
             scopeSel.disabled = true;
+            scopeSel.style.display = 'none';
         } else {
             scopeSel.disabled = false;
+            scopeSel.style.display = '';
         }
     }
     const scopeVal = scopeSel ? scopeSel.value : (isPrivileged ? 'all' : 'my');
@@ -10665,7 +10696,7 @@ function renderFollowupsView() {
 
 function getFilteredFollowupsForExport() {
     const scopeSel = document.getElementById('followupsScopeSelect');
-    const isPrivileged = typeof isSuperAdmin === 'function' && (isSuperAdmin() || isAdminTL());
+    const isPrivileged = typeof isSuperAdmin === 'function' && isSuperAdmin();
     const scopeVal = scopeSel ? scopeSel.value : (isPrivileged ? 'all' : 'my');
     const typeFilter = document.getElementById('followupsFilterType')?.value || 'all';
     const allItems = getCombinedFollowupsList(scopeVal);
