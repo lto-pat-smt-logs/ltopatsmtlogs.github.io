@@ -7525,10 +7525,18 @@ async function generateReport() {
     // Phase 3A + Client Range Cache: Fast hybrid summary fetch (_MonthlySummary + instant filter switching)
     let summaryBuckets = null;
     let allTickets = Array.isArray(AppState.tickets) ? AppState.tickets : [];
+    const activeTabName = typeof getActiveLogsWorksheetName === 'function' ? String(getActiveLogsWorksheetName() || '').trim() : '';
+    const isSingleLoadedMonth = /^\d{4}-\d{2}$/.test(activeTabName)
+        && Array.isArray(allTickets) && allTickets.length > 0
+        && startISO && endISO
+        && startISO.slice(0, 7) === activeTabName
+        && endISO.slice(0, 7) === activeTabName;
     const rptRangeKey = `${startISO}|${endISO}|${getActiveSettingsAppsScriptUrl()}`;
     if (!window.__ltoReportSummaryCache) window.__ltoReportSummaryCache = { key: '', ts: 0, buckets: null };
     const cachedRpt = window.__ltoReportSummaryCache;
-    if (cachedRpt.key === rptRangeKey && Array.isArray(cachedRpt.buckets) && (Date.now() - cachedRpt.ts) < 30000) {
+    if (isSingleLoadedMonth) {
+        summaryBuckets = null;
+    } else if (cachedRpt.key === rptRangeKey && Array.isArray(cachedRpt.buckets) && (Date.now() - cachedRpt.ts) < 30000) {
         summaryBuckets = cachedRpt.buckets;
     } else if ((isAutoMonthlyTabsEnabled() || (startISO && endISO)) && navigator.onLine !== false) {
         try {
