@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
 const APP_BUILD_VERSION = "20261204v104";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
@@ -3638,6 +3638,7 @@ async function initSystem() {
 }
 
 async function fetchAllCloudData() {
+    window.__ltoReportSummaryCache = { key: '', ts: 0, buckets: null };
     refreshLogsSheetSelector().catch(() => {});
     if (isManualCloudSyncing) return;
     isManualCloudSyncing = true;
@@ -7119,14 +7120,26 @@ function resolveEndorsedRegionLabel(ticket) {
     const actionStr = String(ticket?.actionTaken || "");
     const combined = actionStr.toLowerCase();
 
+    const formatOfficeCode = (officeStr, codeStr) => {
+        const o = String(officeStr || "").trim();
+        const c = String(codeStr || "").trim();
+        if (!o) return c;
+        if (!c) return o;
+        const esc = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\(${esc}\\)$`, 'i').test(o) || new RegExp(`\\b${esc}\\b`, 'i').test(o)) {
+            return o;
+        }
+        return `${o} (${c})`;
+    };
+
     for (const d of (AppState.directory || [])) {
         const code = String(d.code || "").trim().toLowerCase();
         const office = String(d.office || "").trim().toLowerCase();
         if (code && new RegExp(`\\b${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(combined)) {
-            return `${d.office} (${d.code})`;
+            return formatOfficeCode(d.office, d.code);
         }
         if (office && combined.includes(office)) {
-            return `${d.office} (${d.code})`;
+            return formatOfficeCode(d.office, d.code);
         }
     }
 
@@ -7509,10 +7522,15 @@ async function generateReport() {
     const platformDisplayMap = {};
     savedPortalsList.forEach(p => { platformDisplayMap[p] = p; });
 
-    // Phase 3A: Fast hybrid summary fetch (_MonthlySummary for full months + server-side rollup for partial/legacy)
+    // Phase 3A + Client Range Cache: Fast hybrid summary fetch (_MonthlySummary + instant filter switching)
     let summaryBuckets = null;
     let allTickets = Array.isArray(AppState.tickets) ? AppState.tickets : [];
-    if ((isAutoMonthlyTabsEnabled() || (startISO && endISO)) && navigator.onLine !== false) {
+    const rptRangeKey = `${startISO}|${endISO}|${getActiveSettingsAppsScriptUrl()}`;
+    if (!window.__ltoReportSummaryCache) window.__ltoReportSummaryCache = { key: '', ts: 0, buckets: null };
+    const cachedRpt = window.__ltoReportSummaryCache;
+    if (cachedRpt.key === rptRangeKey && Array.isArray(cachedRpt.buckets) && (Date.now() - cachedRpt.ts) < 30000) {
+        summaryBuckets = cachedRpt.buckets;
+    } else if ((isAutoMonthlyTabsEnabled() || (startISO && endISO)) && navigator.onLine !== false) {
         try {
             const previewEl = document.getElementById('reportPreviewDocument');
             if (previewEl && !previewEl.innerHTML.trim()) {
@@ -7526,6 +7544,7 @@ async function generateReport() {
                 if (mySeq !== reportGenerationSeq) return;
                 if (sumData && sumData.success && Array.isArray(sumData.buckets)) {
                     summaryBuckets = sumData.buckets;
+                    window.__ltoReportSummaryCache = { key: rptRangeKey, ts: Date.now(), buckets: summaryBuckets };
                 }
             }
         } catch (e) {}
@@ -7562,7 +7581,7 @@ async function generateReport() {
     const periodAllLogs = [];
     const filtered = [];
 
-    const pushEnrichedEntry = (rawCat, rawPlat, countVal, closedVal) => {
+    const pushEnrichedEntry = (rawCat, rawPlat, rawAction, countVal, closedVal) => {
         const cnt = Number(countVal || 0);
         if (cnt <= 0) return;
         const normCat = normalizeCategoryLabel(rawCat);
@@ -7584,6 +7603,7 @@ async function generateReport() {
             normCat,
             catGroup,
             upperPlat,
+            actionTaken: String(rawAction || '').trim(),
             count: cnt,
             closedCount: Number(closedVal || 0)
         };
@@ -7595,10 +7615,11 @@ async function generateReport() {
         filtered.push(enriched);
     };
 
+    const bucketsHaveAction = !!(summaryBuckets && summaryBuckets.some(bk => typeof bk.actionTaken === 'string'));
     if (summaryBuckets) {
         for (let b = 0; b < summaryBuckets.length; b++) {
             const bk = summaryBuckets[b];
-            pushEnrichedEntry(bk.category, bk.platform, bk.total, bk.closed);
+            pushEnrichedEntry(bk.category, bk.platform, bk.actionTaken || '', bk.total, bk.closed);
         }
         // Include any unsynced offline queued adds in the date range
         const pendingAdds = (loadPendingSyncQueue() || []).filter(q => !q.isEditing && q.ticketObj);
@@ -7611,7 +7632,7 @@ async function generateReport() {
             if (endISO && iso > endISO) continue;
             const rawStatus = String(t.status || '').trim().toLowerCase();
             const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
-            pushEnrichedEntry(t.category, t.platform, 1, isClosed ? 1 : 0);
+            pushEnrichedEntry(t.category, t.platform, t.actionTaken || '', 1, isClosed ? 1 : 0);
         }
     } else {
         for (let i = 0; i < allTickets.length; i++) {
@@ -7625,7 +7646,7 @@ async function generateReport() {
             if (endISO && iso > endISO) continue;
             const rawStatus = String(t.status || '').trim().toLowerCase();
             const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
-            pushEnrichedEntry(t.category, t.platform, 1, isClosed ? 1 : 0);
+            pushEnrichedEntry(t.category, t.platform, t.actionTaken || '', 1, isClosed ? 1 : 0);
         }
     }
 
@@ -7984,16 +8005,41 @@ async function generateReport() {
 
     // 5. Regional Breakdown Table (O(N))
     const regMap = Object.create(null);
-    for (let i = 0; i < filtered.length; i++) {
-        const item = filtered[i];
-        const regionLabel = resolveEndorsedRegionLabel(item.ticket);
+    const coMap = Object.create(null);
+    const endorseSource = (summaryBuckets && !bucketsHaveAction)
+        ? allTickets.filter(t => {
+            if (!t) return false;
+            const cleanDate = formatCleanDate(t.dateReceived || t['DATE RECEIVED'] || '');
+            const iso = cleanDate ? mmddyyyyToISO(cleanDate) : '';
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+            if (startISO && iso < startISO) return false;
+            if (endISO && iso > endISO) return false;
+            const nCat = normalizeCategoryLabel(t.category);
+            if (filterGroup && getGroupFast(nCat) !== filterGroup) return false;
+            if (filterCat && nCat !== filterCat) return false;
+            const cPlat = String(t.platform || '').trim().toUpperCase() || 'UNSPECIFIED';
+            const uPlat = getReportPortalKey((cPlat === 'UNSPECIFIED' || isValidPortalColumnName(cPlat)) ? cPlat : 'UNSPECIFIED', filterPlatUpper);
+            if (filterPlatUpper && !matchesReportPlatformFilter(uPlat, filterPlatUpper)) return false;
+            return true;
+        }).map(t => {
+            const rs = String(t.status || '').trim().toLowerCase();
+            const ic = (rs === 'closed' || rs === 'resolved') ? 1 : 0;
+            return { actionTaken: t.actionTaken || '', count: 1, closedCount: ic };
+        })
+        : filtered;
+
+    for (let i = 0; i < endorseSource.length; i++) {
+        const item = endorseSource[i];
+        const regionLabel = resolveEndorsedRegionLabel({ actionTaken: item.actionTaken });
         if (!regionLabel) continue;
         if (!regMap[regionLabel]) {
             regMap[regionLabel] = { office: regionLabel, total: 0, resolved: 0, pending: 0 };
         }
-        regMap[regionLabel].total++;
-        if (item.isClosed) regMap[regionLabel].resolved++;
-        else regMap[regionLabel].pending++;
+        const cnt = Number(item.count || 0);
+        const cls = Number(item.closedCount || 0);
+        regMap[regionLabel].total += cnt;
+        regMap[regionLabel].resolved += cls;
+        regMap[regionLabel].pending += Math.max(0, cnt - cls);
     }
 
     const endorsedRows = Object.values(regMap).sort((a, b) => b.total - a.total || a.office.localeCompare(b.office));
@@ -8028,17 +8074,18 @@ async function generateReport() {
         : `<tr><td colspan="5" class="text-center text-slate-500 italic">No regional office endorsements recorded in this period.</td></tr>`;
 
     // 5B. CO Offices Endorsed Breakdown Table (O(N))
-    const coMap = Object.create(null);
-    for (let i = 0; i < filtered.length; i++) {
-        const item = filtered[i];
-        const coLabel = resolveEndorsedCoOfficeLabel(item.ticket);
+    for (let i = 0; i < endorseSource.length; i++) {
+        const item = endorseSource[i];
+        const coLabel = resolveEndorsedCoOfficeLabel({ actionTaken: item.actionTaken });
         if (!coLabel) continue;
         if (!coMap[coLabel]) {
             coMap[coLabel] = { office: coLabel, total: 0, resolved: 0, pending: 0 };
         }
-        coMap[coLabel].total++;
-        if (item.isClosed) coMap[coLabel].resolved++;
-        else coMap[coLabel].pending++;
+        const cnt = Number(item.count || 0);
+        const cls = Number(item.closedCount || 0);
+        coMap[coLabel].total += cnt;
+        coMap[coLabel].resolved += cls;
+        coMap[coLabel].pending += Math.max(0, cnt - cls);
     }
 
     const coEndorsedRows = Object.values(coMap).sort((a, b) => b.total - a.total || a.office.localeCompare(b.office));

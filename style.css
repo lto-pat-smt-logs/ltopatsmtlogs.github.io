@@ -179,9 +179,10 @@ body.light-mode .glass-panel {
 }
 
 .report-summary-table td {
-    padding: 6px 10px;
+    padding: 5px 10px 8px 10px;
     border: 1px solid #cbd5e1;
     color: #0f172a;
+    vertical-align: middle;
 }
 
 .report-summary-table tr.report-total-row td {
@@ -292,7 +293,7 @@ body.light-mode .glass-panel {
     }
     .report-landscape-page .report-summary-table th,
     .report-landscape-page .report-summary-table td {
-        padding: 7px 8px !important;
+        padding: 5px 8px 9px 8px !important;
         font-size: 13.5px !important;
         line-height: 1.3 !important;
         vertical-align: middle !important;
@@ -351,7 +352,7 @@ body.light-mode .glass-panel {
 }
 .report-landscape-page .report-summary-table th,
 .report-landscape-page .report-summary-table td {
-    padding: 7px 9px !important;
+    padding: 5px 9px 9px 9px !important;
     font-size: 14px !important;
     line-height: 1.32 !important;
     vertical-align: middle !important;
@@ -429,7 +430,7 @@ body.light-mode #cloudSyncSuccessBanner #cloudSyncBannerMessage {
     font-size: 13px !important;
     line-height: 1.35 !important;
     vertical-align: middle !important;
-    padding: 5px 10px !important;
+    padding: 4px 10px 8px 10px !important;
 }
 
 

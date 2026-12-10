@@ -130,7 +130,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     } catch (err) {}
 
-    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbyFyJNVxS-Q2I7r8dGhg21LWU1GpQ_CvDp3XEIbGnzYMT_Qv-87XUHARO3A4Xs2jDfY/exec';
+    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec';
 
     const getCandidateScriptUrls = () => {
         const urls = [];
@@ -485,7 +485,7 @@ function backToFpStep1() {
 }
 
 function getActiveOtpScriptUrl() {
-    const fallback = 'https://script.google.com/macros/s/AKfycbyFyJNVxS-Q2I7r8dGhg21LWU1GpQ_CvDp3XEIbGnzYMT_Qv-87XUHARO3A4Xs2jDfY/exec';
+    const fallback = 'https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec';
     try {
         const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
         const sObj = sRaw ? JSON.parse(sRaw) : null;
