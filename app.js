@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
 const APP_BUILD_VERSION = "20261204v104";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
@@ -144,10 +144,7 @@ document.addEventListener("focusin", (e) => {
 
 let AppState = {
     tickets: [],
-    users: [
-        { username: "admin36", name: "Admin 36", role: "Super Admin", defaultPortal: "FACEBOOK", pass: "admin123", logColor: "#9a4e2a", canReports: true, canDeleteLogs: true, canManageUsers: true, canAccessSettings: true },
-        { username: "janzen", name: "Janzen Huwee N. Baltores", role: "Admin", defaultPortal: "FACEBOOK", pass: "password", logColor: "Default", canReports: false, canDeleteLogs: false, canManageUsers: false, canAccessSettings: false }
-    ],
+    users: [],
     directory: [
         { code: "RO1", office: "Regional Office 1", chief: "ATTY. NESTOR V. FERNANDEZ II", position: "Regional Director", address: "San Fernando, La Union", number: "(072) 888-1234", email: "roi@lto.gov.ph", officials: [] },
         { code: "RO2", office: "Regional Office 2", chief: "ENGR. SWANSON R. TIONG", position: "Regional Director", address: "Tuguegarao City, Cagayan", number: "(078) 844-5678", email: "ro2@lto.gov.ph", officials: [] },
@@ -293,9 +290,65 @@ function applySystemBranding() {
     const sysSubtitle = String(pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal").trim();
     const titleEl = document.getElementById("headerSystemTitle");
     const subEl = document.getElementById("headerSystemSubtitle");
+    const logoImg = document.getElementById("headerSystemLogoImg");
+    if (logoImg) {
+        if (!window.__ltoDefaultLogoSrc) {
+            window.__ltoDefaultLogoSrc = logoImg.getAttribute("src") || logoImg.src || "";
+        }
+        const customLogo = String(pref.systemLogoUrl || "").trim();
+        logoImg.src = customLogo || window.__ltoDefaultLogoSrc;
+    }
     if (titleEl) titleEl.textContent = sysName;
     if (subEl && sysSubtitle) subEl.textContent = sysSubtitle;
     document.title = sysName;
+}
+
+function renderSystemLogoPreview() {
+    const prev = document.getElementById("cfgPrefSystemLogoPreview");
+    if (!prev) return;
+    const customLogo = String(AppState.settings?.preferences?.systemLogoUrl || "").trim();
+    const fallbackSrc = window.__ltoDefaultLogoSrc || document.getElementById("headerSystemLogoImg")?.getAttribute("src") || "";
+    prev.src = customLogo || fallbackSrc;
+}
+
+function handleSystemLogoUpload(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+            const canvas = document.createElement("canvas");
+            const maxDim = 160;
+            const scale = Math.max(img.width, img.height) > maxDim ? (maxDim / Math.max(img.width, img.height)) : 1;
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL("image/png", 0.9);
+            if (!AppState.settings.preferences) AppState.settings.preferences = {};
+            AppState.settings.preferences.systemLogoUrl = dataUrl;
+            persistLocalSettingsCache();
+            applySystemBranding();
+            renderSystemLogoPreview();
+            saveAllSettingsToCloud(true);
+            showToast("System logo updated and saved to cloud.");
+        };
+        img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function removeSystemLogo() {
+    if (!AppState.settings.preferences) AppState.settings.preferences = {};
+    AppState.settings.preferences.systemLogoUrl = "";
+    const inp = document.getElementById("cfgPrefSystemLogoFile");
+    if (inp) inp.value = "";
+    persistLocalSettingsCache();
+    applySystemBranding();
+    renderSystemLogoPreview();
+    saveAllSettingsToCloud(true);
+    showToast("System logo reset to default.");
 }
 
 function applyThemeMode(mode) {
@@ -731,8 +784,9 @@ function populateEnhancedSettingsUI() {
     // Preferences section
     const sysNameIn = document.getElementById("cfgPrefSystemName");
     const sysSubIn = document.getElementById("cfgPrefSystemSubtitle");
-    if (sysNameIn) sysNameIn.value = pref.systemName || "PAT/SMT Logs System";
+    if (sysNameIn) sysNameIn.value = pref.systemName || "LTO Konek";
     if (sysSubIn) sysSubIn.value = pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal";
+    renderSystemLogoPreview();
     const modeSel = document.getElementById("cfgPrefColorMode");
     const themeSel = document.getElementById("cfgPrefAccentTheme");
     const denseChk = document.getElementById("cfgPrefDenseMode");
@@ -830,7 +884,7 @@ async function saveEnhancedSettingsForm() {
         const uIdx = AppState.users.findIndex(u => String(u.username || "").trim() === String(currentUser.username || "").trim());
         if (uIdx !== -1) {
             AppState.users[uIdx] = { ...AppState.users[uIdx], name: currentUser.name, logColor: currentUser.logColor };
-            localStorage.setItem("LTO_CPAO_USERS_2026", JSON.stringify(AppState.users));
+            try { localStorage.removeItem("LTO_CPAO_USERS_2026"); } catch (e) {}
         }
     }
     sessionStorage.setItem("LTO_ACTIVE_USER", JSON.stringify(currentUser));
@@ -1635,7 +1689,8 @@ function handleEndorseLogoUpload(event, slot) {
             renderEndorseLogoPreviews();
             renderEndorseHeaderLivePreview();
             updateTemplateLivePreview();
-            showToast(`Endorsement Logo ${slot} loaded. Click Save Endorsement Header to sync.`);
+            saveAllSettingsToCloud(true);
+            showToast(`Endorsement Logo ${slot} uploaded and saved to cloud.`);
         };
         img.src = ev.target.result;
     };
@@ -1652,6 +1707,8 @@ function removeEndorseLogo(slot) {
     renderEndorseLogoPreviews();
     renderEndorseHeaderLivePreview();
     updateTemplateLivePreview();
+    saveAllSettingsToCloud(true);
+    showToast(`Endorsement Logo ${slot} removed.`);
 }
 
 function onEndorseLogoSliderChange() {
@@ -2365,9 +2422,11 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
         ...(base.reportConfig || {}),
         ...(inc.reportConfig || {})
     };
-    if (!mergedReportCfg.logo1Url && base.reportConfig?.logo1Url) mergedReportCfg.logo1Url = base.reportConfig.logo1Url;
-    if (!mergedReportCfg.logo2Url && base.reportConfig?.logo2Url) mergedReportCfg.logo2Url = base.reportConfig.logo2Url;
-    if (!mergedReportCfg.logo3Url && base.reportConfig?.logo3Url) mergedReportCfg.logo3Url = base.reportConfig.logo3Url;
+    ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
+        if (!Object.prototype.hasOwnProperty.call(inc.reportConfig || {}, k) && base.reportConfig?.[k]) {
+            mergedReportCfg[k] = base.reportConfig[k];
+        }
+    });
 
     const mergedReportCols = {
         ...DEFAULT_REPORT_COLUMNS,
@@ -2394,9 +2453,11 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
                 ...(inc.endorsementForm || {})
             };
             if (!forceReplaceFromCloud) {
-                if (!mergedEndorse.logo1Url && base.endorsementForm?.logo1Url) mergedEndorse.logo1Url = base.endorsementForm.logo1Url;
-                if (!mergedEndorse.logo2Url && base.endorsementForm?.logo2Url) mergedEndorse.logo2Url = base.endorsementForm.logo2Url;
-                if (!mergedEndorse.logo3Url && base.endorsementForm?.logo3Url) mergedEndorse.logo3Url = base.endorsementForm.logo3Url;
+                ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
+                    if (!Object.prototype.hasOwnProperty.call(inc.endorsementForm || {}, k) && base.endorsementForm?.[k]) {
+                        mergedEndorse[k] = base.endorsementForm[k];
+                    }
+                });
             }
             return mergedEndorse;
         })(),
@@ -4539,28 +4600,9 @@ function buildCloudSafeSettingsPayload(rawSettings) {
     if (Array.isArray(clone.pendingTicketEdits) && clone.pendingTicketEdits.length > 25) {
         clone.pendingTicketEdits = clone.pendingTicketEdits.slice(-25);
     }
-    if (JSON.stringify(clone).length > 46000) {
+    if (JSON.stringify(clone).length > 180000) {
         clone.editApprovalNotifications = [];
         clone.pendingTicketEdits = [];
-    }
-    if (JSON.stringify(clone).length > 46000 && clone.reportConfig) {
-        ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
-            const v = String(clone.reportConfig[k] || "");
-            if (v.startsWith("data:image/") && v.length > 10000) {
-                clone.reportConfig[k] = "";
-            }
-        });
-    }
-    if (JSON.stringify(clone).length > 46000 && clone.endorsementForm) {
-        ["logo1Url", "logo2Url", "logo3Url"].forEach(k => {
-            const v = String(clone.endorsementForm[k] || "");
-            if (v.startsWith("data:image/") && v.length > 10000) {
-                clone.endorsementForm[k] = "";
-            }
-        });
-    }
-    if (JSON.stringify(clone).length > 46000 && clone.endorsementDocxTemplateHtml) {
-        clone.endorsementDocxTemplateHtml = String(clone.endorsementDocxTemplateHtml).replace(/<img\b[^>]*>/gi, "");
     }
     return clone;
 }
@@ -4806,14 +4848,12 @@ async function fetchUsersFromCloud(options = {}) {
         let result = await response.json();
         const rawList = Array.isArray(result) ? result : (result && Array.isArray(result.users) ? result.users : []);
         if (rawList.length > 0) {
-            const prevUsersJson = localStorage.getItem('LTO_CPAO_USERS_2026') || '';
+            const prevUsersJson = JSON.stringify(AppState.users || []);
             AppState.users = rawList;
             mergePortalSchedulesIntoUsers();
             const nextUsersJson = JSON.stringify(AppState.users);
             const changed = prevUsersJson !== nextUsersJson;
-            if (changed) {
-                localStorage.setItem('LTO_CPAO_USERS_2026', nextUsersJson);
-            }
+            try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
             checkScheduledPortalAssignment();
             if (changed && !options.skipRender) {
                 renderUsersTable();
@@ -4991,15 +5031,12 @@ function mergePortalSchedulesIntoUsers() {
 }
 
 function loadUsersStorage() {
-    const saved = localStorage.getItem('LTO_CPAO_USERS_2026');
-    if (saved) {
-        try { const parsed = JSON.parse(saved); if (Array.isArray(parsed) && parsed.length > 0) AppState.users = parsed; } catch(e){}
-    }
+    try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
     mergePortalSchedulesIntoUsers();
 }
 
 async function saveUsersStorage() {
-    localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(AppState.users));
+    try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
     const usersSheet = (AppState.settings?.integrations?.usersWorksheetName || "Users").trim() || "Users";
     activeCloudWriteCount++;
     lastCloudWriteAt = Date.now();
@@ -6485,6 +6522,12 @@ function openUserModal(index = null) {
             document.getElementById('formUserPass').required = false;
             document.getElementById('formUserPass').value = '';
         }
+        if (document.getElementById('userPasswordToolsBox')) document.getElementById('userPasswordToolsBox').classList.remove('hidden');
+        if (document.getElementById('formUserOverridePass')) document.getElementById('formUserOverridePass').value = '';
+        if (document.getElementById('userOtpStatusMsg')) {
+            document.getElementById('userOtpStatusMsg').classList.add('hidden');
+            document.getElementById('userOtpStatusMsg').textContent = '';
+        }
         document.getElementById('formUserDefaultPortal').value = u.defaultPortal || '';
         if (document.getElementById('formUserScheduledPortal')) document.getElementById('formUserScheduledPortal').value = u.scheduledPortal || '';
         setSystemDateInputValue('formUserPortalStartDate', u.portalStartDate ? mmddyyyyToISO(u.portalStartDate) : '');
@@ -6514,6 +6557,12 @@ function openUserModal(index = null) {
             document.getElementById('formUserPass').required = true;
             document.getElementById('formUserPass').value = 'password123';
         }
+        if (document.getElementById('userPasswordToolsBox')) document.getElementById('userPasswordToolsBox').classList.add('hidden');
+        if (document.getElementById('formUserOverridePass')) document.getElementById('formUserOverridePass').value = '';
+        if (document.getElementById('userOtpStatusMsg')) {
+            document.getElementById('userOtpStatusMsg').classList.add('hidden');
+            document.getElementById('userOtpStatusMsg').textContent = '';
+        }
         document.getElementById('formUserDefaultPortal').value = '';
         if (document.getElementById('formUserScheduledPortal')) document.getElementById('formUserScheduledPortal').value = '';
         setSystemDateInputValue('formUserPortalStartDate', '');
@@ -6537,6 +6586,60 @@ function closeUserModal() { document.getElementById('userModal').style.display =
 function toggleColorPicker(enable) {
     const cp = document.getElementById('formUserLogColor');
     if (cp) { cp.disabled = !enable; cp.style.opacity = enable ? '1' : '0.5'; }
+}
+
+async function sendOtpFromSuperadmin() {
+    const editIdxStr = document.getElementById('editUserIndex')?.value || '';
+    const editIdx = editIdxStr !== '' ? parseInt(editIdxStr, 10) : -1;
+    const username = document.getElementById('formUsername')?.value.trim() || '';
+    const email = document.getElementById('formUserEmail')?.value.trim() || '';
+    const btn = document.getElementById('btnSendUserResetOtp');
+    const statusEl = document.getElementById('userOtpStatusMsg');
+
+    const setStatus = (msg, isErr) => {
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.className = 'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ' + (
+            isErr
+                ? 'bg-rose-950/80 border border-rose-700/70 text-rose-200'
+                : 'bg-emerald-950/80 border border-emerald-700/70 text-emerald-200'
+        );
+        statusEl.classList.remove('hidden');
+    };
+
+    if (!username) {
+        setStatus('Username is missing.', true);
+        return;
+    }
+    if (!email || !email.includes('@')) {
+        setStatus('Please enter a valid email address for this user first.', true);
+        return;
+    }
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending OTP...'; }
+    try {
+        if (editIdx >= 0 && AppState.users[editIdx] && String(AppState.users[editIdx].email || '').trim() !== email) {
+            AppState.users[editIdx].email = email;
+            await saveUsersStorage();
+        }
+        const usersSheet = (AppState.settings?.integrations?.usersWorksheetName || "Users").trim() || "Users";
+        const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'requestPasswordOtp', sheet: usersSheet, username })
+        }, 12000);
+        const data = await resp.json();
+        if (!data || !data.ok) {
+            setStatus((data && data.error) || 'Failed to send OTP.', true);
+            return;
+        }
+        setStatus(`6-digit OTP sent to ${data.maskedEmail || email} (valid for 10 mins).`, false);
+        showToast(`Reset OTP sent to ${data.maskedEmail || email}`);
+    } catch (err) {
+        setStatus('Network error while sending OTP. Please try again.', true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '📧 Send Reset OTP'; }
+    }
 }
 
 async function saveUserForm(e) {
@@ -6567,8 +6670,9 @@ async function saveUserForm(e) {
 
     const editIdxStr = document.getElementById('editUserIndex').value;
     const editIdx = editIdxStr !== '' ? parseInt(editIdxStr, 10) : -1;
+    const overridePass = document.getElementById('formUserOverridePass')?.value || '';
     const existingPass = (editIdx >= 0 && AppState.users[editIdx]) ? (AppState.users[editIdx].pass || '') : '';
-    const pass = (editIdx >= 0 && AppState.users[editIdx]) ? existingPass : (passInputVal || 'password123');
+    const pass = (editIdx >= 0 && AppState.users[editIdx]) ? (overridePass !== '' ? overridePass : existingPass) : (passInputVal || 'password123');
     const userData = { username, name, email, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, canFollowups, logColor };
 
     if (editIdx >= 0 && AppState.users[editIdx]) {
@@ -6692,7 +6796,8 @@ function handleLogoUpload(event, logoNum) {
             persistLocalSettingsCache();
             renderReportLogoPreviews();
             renderReportHeaderLivePreview();
-            showToast(`Logo ${logoNum} loaded.`);
+            saveAllSettingsToCloud(true);
+            showToast(`Logo ${logoNum} uploaded and saved to cloud.`);
         };
         img.src = e.target.result;
     };
@@ -6707,6 +6812,7 @@ function removeReportLogo(logoNum) {
     persistLocalSettingsCache();
     renderReportLogoPreviews();
     renderReportHeaderLivePreview();
+    saveAllSettingsToCloud(true);
     showToast(`Logo ${logoNum} removed.`);
 }
 
@@ -10758,9 +10864,9 @@ function renderTable() {
                 (t.category && String(t.category).toLowerCase().includes(qTrim)) ||
                 (t.adminNo && String(t.adminNo).toLowerCase().includes(qTrim)) ||
                 (t.extraData && Object.values(t.extraData).some(val => String(val).toLowerCase().includes(qTrim)));
-            return !!searchMatch;
+            if (!searchMatch) return false;
         }
-        if (scopeFilter === 'my') {
+        if (!hasActiveSearchQuery && scopeFilter === 'my') {
             if (!isTicketOwnedByCurrentUser(t)) return false;
         }
         if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
