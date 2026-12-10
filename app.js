@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec";
-const APP_BUILD_VERSION = "20261204v100";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwFiDcyaWHZpEsRJsd47SSFZtGiv2GDAlIfVv_DFaHXzOUGc_DBO0GmW8Ku6kP1bHZk/exec";
+const APP_BUILD_VERSION = "20261204v104";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -253,7 +253,9 @@ let AppState = {
             appsScriptUrl: APPS_SCRIPT_URL,
             usersWorksheetName: "Users",
             logsWorksheetName: "PAT/SMT LOGS (WEBAPP)",
-            autoQueueOfflineWrites: true
+            autoMonthlyTabs: true,
+            autoQueueOfflineWrites: true,
+            yearlySpreadsheets: {}
         }
     },
     templates: [
@@ -470,7 +472,9 @@ function getDefaultSettingsObject() {
             appsScriptUrl: APPS_SCRIPT_URL,
             usersWorksheetName: "Users",
             logsWorksheetName: "PAT/SMT LOGS (WEBAPP)",
-            autoQueueOfflineWrites: true
+            autoMonthlyTabs: true,
+            autoQueueOfflineWrites: true,
+            yearlySpreadsheets: {}
         }
     };
 }
@@ -758,11 +762,18 @@ function populateEnhancedSettingsUI() {
     const iUrl = document.getElementById("cfgIntAppsScriptUrl");
     const iUsers = document.getElementById("cfgIntUsersSheet");
     const iLogs = document.getElementById("cfgIntLogsSheet");
+    const iMonthly = document.getElementById("cfgIntAutoMonthlyTabs");
     const iQueue = document.getElementById("cfgIntAutoQueue");
+    const iYearly = document.getElementById("cfgIntYearlySpreadsheets");
     if (iUrl) iUrl.value = integ.appsScriptUrl || APPS_SCRIPT_URL;
     if (iUsers) iUsers.value = integ.usersWorksheetName || "Users";
     if (iLogs) iLogs.value = integ.logsWorksheetName || "PAT/SMT LOGS (WEBAPP)";
+    if (iMonthly) iMonthly.checked = integ.autoMonthlyTabs !== false;
     if (iQueue) iQueue.checked = integ.autoQueueOfflineWrites !== false;
+    if (iYearly && document.activeElement !== iYearly) {
+        const ym = (integ.yearlySpreadsheets && typeof integ.yearlySpreadsheets === "object") ? integ.yearlySpreadsheets : {};
+        iYearly.value = Object.keys(ym).sort().map(yr => `${yr} = ${ym[yr]}`).join("\n");
+    }
 
     populateReportColumnsInputs();
 
@@ -846,13 +857,42 @@ async function saveEnhancedSettingsForm() {
         clearSessionOnUnload: !!document.getElementById("cfgSecClearOnUnload")?.checked,
         requireReauthForBulkDelete: !!document.getElementById("cfgSecRequireBulkPass")?.checked
     };
+    const prevScriptUrl = getActiveSettingsAppsScriptUrl();
     const prevLogsSheet = getActiveLogsWorksheetName();
+    const monthlyEl = document.getElementById("cfgIntAutoMonthlyTabs");
+    const parsedYearlySpreadsheets = {};
+    const rawYearlyText = String(document.getElementById("cfgIntYearlySpreadsheets")?.value || "");
+    let autoNextYear = new Date().getFullYear() + 1;
+    rawYearlyText.split(/\r?\n/).forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        let yr = "";
+        let val = "";
+        const m = trimmed.match(/^(\d{4})\s*[:=|\s]+(.+)$/);
+        if (m) {
+            yr = m[1];
+            val = m[2].trim();
+        } else {
+            const urlOnly = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+            if (urlOnly || /^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) {
+                yr = String(autoNextYear++);
+                val = trimmed;
+            }
+        }
+        if (!yr || !val) return;
+        const urlMatch = val.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+        const cleanId = urlMatch ? urlMatch[1] : val;
+        if (cleanId) parsedYearlySpreadsheets[yr] = cleanId;
+    });
     AppState.settings.integrations = {
         appsScriptUrl: (document.getElementById("cfgIntAppsScriptUrl")?.value || APPS_SCRIPT_URL).trim(),
         usersWorksheetName: (document.getElementById("cfgIntUsersSheet")?.value || "Users").trim(),
         logsWorksheetName: (document.getElementById("cfgIntLogsSheet")?.value || "PAT/SMT LOGS (WEBAPP)").trim(),
-        autoQueueOfflineWrites: !!document.getElementById("cfgIntAutoQueue")?.checked
+        autoMonthlyTabs: monthlyEl ? !!monthlyEl.checked : (AppState.settings?.integrations?.autoMonthlyTabs !== false),
+        autoQueueOfflineWrites: !!document.getElementById("cfgIntAutoQueue")?.checked,
+        yearlySpreadsheets: parsedYearlySpreadsheets
     };
+    const nextScriptUrl = getActiveSettingsAppsScriptUrl();
     const nextLogsSheet = getActiveLogsWorksheetName();
 
     applyThemeMode(selectedColorMode);
@@ -869,7 +909,22 @@ async function saveEnhancedSettingsForm() {
 
     lastSettingsSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     await saveAllSettingsToCloud(false);
-    if (prevLogsSheet !== nextLogsSheet) {
+    if (prevScriptUrl && nextScriptUrl && prevScriptUrl !== nextScriptUrl) {
+        try {
+            const payload = buildCloudSafeSettingsPayload(AppState.settings);
+            fetchWithTimeout(prevScriptUrl, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify({ action: "saveSettings", sheet: "Settings", settings: payload })
+            }, 6000).catch(() => {});
+        } catch (e) {}
+        availableLogSheets = [];
+        await Promise.all([
+            fetchFromGoogleSheets(),
+            refreshLogsSheetSelector().catch(() => {}),
+            fetchUsersFromCloud({ skipRender: true }).catch(() => {})
+        ]);
+    } else if (prevLogsSheet !== nextLogsSheet) {
         await fetchFromGoogleSheets();
     }
     updateUIPrivileges();
@@ -1803,7 +1858,7 @@ async function saveOffDatesStorage(syncCloud = true) {
     renderSavedOffDatesSummary();
     if (syncCloud) {
         try {
-            await fetchWithRetry(APPS_SCRIPT_URL, {
+            await fetchWithRetry(getActiveSettingsAppsScriptUrl(), {
                 method: "POST",
                 headers: { "Content-Type": "text/plain;charset=utf-8" },
                 body: JSON.stringify({ action: "saveOffDates", offDates: AppState.toggledOffDates })
@@ -2612,12 +2667,42 @@ function formatCleanDate(val) {
     return str;
 }
 
+function onLogsFilterDateChange() {
+    const dateVal = String(document.getElementById('filterDate')?.value || '').trim();
+    if (isAutoMonthlyTabsEnabled() && /^\d{4}-\d{2}-\d{2}$/.test(dateVal)) {
+        const targetMonth = dateVal.slice(0, 7);
+        const curMonth = getCurrentYYYYMM();
+        activeLogsSheetOverride = (targetMonth !== curMonth) ? targetMonth : "";
+        renderLogsSheetSelectorUI();
+        if (targetMonth !== lastLoadedLogsSheetName && navigator.onLine !== false) {
+            updateSyncStatusBadge("syncing", `🔄 Loading ${targetMonth}...`);
+            fetchFromGoogleSheets();
+            return;
+        }
+    }
+    renderTable();
+}
+
 function setFilterDateToday() {
-    setSystemDateInputValue('filterDate', getTodayISO()); renderTable();
+    activeLogsSheetOverride = "";
+    setSystemDateInputValue('filterDate', getTodayISO());
+    renderLogsSheetSelectorUI();
+    if (isAutoMonthlyTabsEnabled() && lastLoadedLogsSheetName && lastLoadedLogsSheetName !== getActiveLogsWorksheetName() && navigator.onLine !== false) {
+        fetchFromGoogleSheets();
+        return;
+    }
+    renderTable();
 }
 
 function clearDateFilter() {
-    setSystemDateInputValue('filterDate', ''); renderTable();
+    activeLogsSheetOverride = "";
+    setSystemDateInputValue('filterDate', '');
+    renderLogsSheetSelectorUI();
+    if (isAutoMonthlyTabsEnabled() && lastLoadedLogsSheetName && lastLoadedLogsSheetName !== getActiveLogsWorksheetName() && navigator.onLine !== false) {
+        fetchFromGoogleSheets();
+        return;
+    }
+    renderTable();
 }
 
 function setFormDateToday() {
@@ -2650,6 +2735,8 @@ function updateUIPrivileges() {
     if (btnBackendSheet) { btnBackendSheet.href = "https://docs.google.com/spreadsheets/d/1iZRRQhjPTGnXxBp9DsvEzB5BCkCLtBEMV3O2cuwy2ZU/edit?gid=481048906#gid=481048906"; btnBackendSheet.style.display = isSuperAdmin() ? 'inline-flex' : 'none'; }
 
     const hasReportAccess = canUserGenerateReports();
+    const logsTabGroup = document.getElementById('logsSheetSelectorGroup');
+    if (logsTabGroup) logsTabGroup.classList.toggle('hidden', !(isSuperAdmin() || isAdminTL()));
     const hasDirectoryAccess = isAdminTL() || isSuperAdmin();
     const hasTemplateAccess = isAdminTL() || isSuperAdmin();
     const hasUserAccess = canUserManageUsers();
@@ -2876,6 +2963,7 @@ async function flushPendingSyncQueue(silent = true) {
                 const batchPayload = {
                     action: "batchAddLogs",
                     sheet: getActiveLogsWorksheetName(),
+                    autoMonthlyTabs: isAutoMonthlyTabsEnabled(),
                     items: addItems.map(q => buildTicketPayload("addLog", q.targetRowIdx, q.ticketObj))
                 };
                 const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
@@ -2900,6 +2988,7 @@ async function flushPendingSyncQueue(silent = true) {
                                 );
                                 if (savedIdx >= 0 && r.rowIndex) {
                                     AppState.tickets[savedIdx].rowIndex = r.rowIndex;
+                                    if (r.sheetName) AppState.tickets[savedIdx]._sheetName = r.sheetName;
                                     rowIndexUpdated = true;
                                 }
                             }
@@ -3153,11 +3242,13 @@ async function pollRealtimeUpdates() {
             }
             const normalizedCloud = mergeQueuedTicketsIntoList(rawCloudTickets);
 
-            const currentFp = computeTicketsFingerprint(AppState.tickets);
+            const baseLocalTickets = (Array.isArray(AppState.tickets) ? AppState.tickets : []).filter(t => !(t && t._fromGlobalSearch));
+            const currentFp = computeTicketsFingerprint(baseLocalTickets);
             const cloudFp = computeTicketsFingerprint(normalizedCloud);
 
             if (currentFp !== cloudFp) {
-                AppState.tickets = normalizedCloud;
+                const preservedGlobal = getActivePreservedGlobalRows();
+                AppState.tickets = mergePreservedGlobalRows(normalizedCloud, preservedGlobal);
                 saveStorage();
                 populateDropdowns();
                 checkIncomingNotificationsPopup();
@@ -3445,6 +3536,7 @@ async function initSystem() {
     renderTable();
     loadReportConfigToUI();
     populateEnhancedSettingsUI();
+    renderLogsSheetSelectorUI();
 
     const todayIso = getTodayISO();
     setCalcDateValue(todayIso);
@@ -3486,7 +3578,8 @@ async function initSystem() {
             const [, logsOk] = await Promise.all([
                 fetchUsersFromCloud({ skipRender: true }).finally(tickBgPct),
                 fetchFromGoogleSheets({ skipRender: true }).finally(tickBgPct),
-                fetchOffDatesFromCloud({ skipRender: true }).finally(tickBgPct)
+                fetchOffDatesFromCloud({ skipRender: true }).finally(tickBgPct),
+                refreshLogsSheetSelector().catch(() => {})
             ]);
             applyThemeMode(getCurrentColorMode());
     applySystemBranding();
@@ -3778,11 +3871,131 @@ async function executeSuperAdminForceRefreshAll() {
 }
 
 let searchDebounceTimer = null;
+let globalSearchDebounceTimer = null;
+let globalSearchSeq = 0;
+const globalSearchMemo = new Map();
+
+function stripGlobalSearchResultsFromTickets() {
+    if (!Array.isArray(AppState.tickets)) return;
+    if (AppState.tickets.some(t => t && t._fromGlobalSearch)) {
+        AppState.tickets = AppState.tickets.filter(t => !(t && t._fromGlobalSearch));
+    }
+}
+
+function getActivePreservedGlobalRows() {
+    const activeSearchQ = String(document.getElementById('searchInput')?.value || '').trim();
+    if (activeSearchQ.length < 2 || !Array.isArray(AppState.tickets)) return [];
+    return AppState.tickets.filter(t => t && t._fromGlobalSearch);
+}
+
+function mergePreservedGlobalRows(nextList, preservedRows) {
+    const out = Array.isArray(nextList) ? [...nextList] : [];
+    if (!preservedRows || !preservedRows.length) return out;
+    const baseKeys = new Set(out.map(t =>
+        `${String(t.referralNo || '').trim().toLowerCase()}|${formatCleanDate(t.dateReceived)}|${String(t._sheetName || '')}`
+    ));
+    preservedRows.forEach(gr => {
+        const k = `${String(gr.referralNo || '').trim().toLowerCase()}|${formatCleanDate(gr.dateReceived)}|${String(gr._sheetName || '')}`;
+        if (!baseKeys.has(k)) {
+            out.push(gr);
+            baseKeys.add(k);
+        }
+    });
+    return out;
+}
+
+function setGlobalSearchBadge(text, visible) {
+    const el = document.getElementById('globalSearchBadge');
+    if (!el) return;
+    if (visible && text) {
+        el.textContent = text;
+        el.classList.remove('hidden');
+    } else {
+        el.classList.add('hidden');
+    }
+}
+
 function debouncedRenderTable() {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    if (globalSearchDebounceTimer) clearTimeout(globalSearchDebounceTimer);
+
+    const qTrim = String(document.getElementById('searchInput')?.value || '').trim();
+    if (qTrim.length < 3) {
+        globalSearchSeq++;
+        stripGlobalSearchResultsFromTickets();
+        setGlobalSearchBadge('', false);
+    }
+
     searchDebounceTimer = setTimeout(() => {
         renderTable();
-    }, 150);
+    }, 120);
+
+    if (qTrim.length >= 3 && navigator.onLine !== false) {
+        const memoKey = qTrim.toLowerCase();
+        const cached = globalSearchMemo.get(memoKey);
+        if (cached && (Date.now() - cached.ts) < 60000) {
+            applyGlobalSearchResultsToTickets(cached.results, cached.truncated);
+            return;
+        }
+        setGlobalSearchBadge('🌐 Searching all tabs...', true);
+        globalSearchDebounceTimer = setTimeout(() => {
+            runAutoGlobalSearch(qTrim);
+        }, 280);
+    }
+}
+
+function applyGlobalSearchResultsToTickets(results, truncated) {
+    stripGlobalSearchResultsFromTickets();
+    const existingKeys = new Set(AppState.tickets.map(t =>
+        `${String(t.referralNo || '').trim().toLowerCase()}|${formatCleanDate(t.dateReceived)}|${String(t._sheetName || '')}`
+    ));
+    results.forEach((raw, idx) => {
+        const norm = normalizeTicketObject(raw, idx);
+        const k = `${String(norm.referralNo || '').trim().toLowerCase()}|${formatCleanDate(norm.dateReceived)}|${String(norm._sheetName || '')}`;
+        if (!existingKeys.has(k)) {
+            norm._fromGlobalSearch = true;
+            AppState.tickets.push(norm);
+            existingKeys.add(k);
+        }
+    });
+    setGlobalSearchBadge(`🌐 All Tabs (${results.length}${truncated ? '+' : ''})`, true);
+    renderTable();
+}
+
+async function runAutoGlobalSearch(qTrim) {
+    const mySeq = ++globalSearchSeq;
+    try {
+        const resp = await fetchWithTimeout(
+            `${getActiveSettingsAppsScriptUrl()}?action=searchLogs&q=${encodeURIComponent(qTrim)}&limit=80&t=${Date.now()}`,
+            { method: 'GET' },
+            15000
+        );
+        if (mySeq !== globalSearchSeq) return;
+        const curQ = String(document.getElementById('searchInput')?.value || '').trim();
+        if (curQ !== qTrim) return;
+        if (!resp.ok) {
+            setGlobalSearchBadge('', false);
+            return;
+        }
+        const data = await resp.json();
+        if (mySeq !== globalSearchSeq) return;
+        if (data && data.success && Array.isArray(data.results)) {
+            globalSearchMemo.set(qTrim.toLowerCase(), {
+                results: data.results,
+                truncated: !!data.truncated,
+                ts: Date.now()
+            });
+            if (globalSearchMemo.size > 30) {
+                const firstKey = globalSearchMemo.keys().next().value;
+                globalSearchMemo.delete(firstKey);
+            }
+            applyGlobalSearchResultsToTickets(data.results, !!data.truncated);
+        } else {
+            setGlobalSearchBadge('', false);
+        }
+    } catch (e) {
+        if (mySeq === globalSearchSeq) setGlobalSearchBadge('', false);
+    }
 }
 
 function parseTimeToMinutes(timeStr) {
@@ -3988,9 +4201,151 @@ function getActiveSettingsAppsScriptUrl() {
     return (customUrl && /^https?:\/\//i.test(customUrl)) ? customUrl : APPS_SCRIPT_URL;
 }
 
-function getActiveLogsWorksheetName() {
+const ACTIVE_LOGS_SHEET_OVERRIDE_KEY = "lto_active_logs_sheet_v1";
+let availableLogSheets = [];
+let activeLogsSheetOverride = localStorage.getItem(ACTIVE_LOGS_SHEET_OVERRIDE_KEY) || "";
+
+function isAutoMonthlyTabsEnabled() {
+    return AppState.settings?.integrations?.autoMonthlyTabs !== false;
+}
+
+function getCurrentYYYYMM() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+}
+
+function getMonthlyTabNameFromDate(rawDate) {
+    const clean = String(rawDate || "").replace(/^'+/, "").trim();
+    const iso = mmddyyyyToISO(clean);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+        return iso.slice(0, 7);
+    }
+    if (/^\d{4}-\d{2}/.test(clean)) {
+        return clean.slice(0, 7);
+    }
+    return getCurrentYYYYMM();
+}
+
+function getBaseLogsWorksheetName() {
     const customSheet = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
     return customSheet || "PAT/SMT LOGS (WEBAPP)";
+}
+
+try { localStorage.removeItem(ACTIVE_LOGS_SHEET_OVERRIDE_KEY); } catch (e) {}
+activeLogsSheetOverride = "";
+let lastLoadedLogsSheetName = "";
+
+function getActiveLogsWorksheetName() {
+    if (activeLogsSheetOverride) return activeLogsSheetOverride;
+    if (isAutoMonthlyTabsEnabled()) return getCurrentYYYYMM();
+    return getBaseLogsWorksheetName();
+}
+
+function renderLogsSheetSelectorUI() {
+    const sel = document.getElementById("logsSheetSelector");
+    if (!sel) return;
+    const currentMonth = getCurrentYYYYMM();
+    const baseTab = getBaseLogsWorksheetName();
+    const activeTab = getActiveLogsWorksheetName();
+
+    const set = new Set();
+    if (isAutoMonthlyTabsEnabled()) set.add(currentMonth);
+    set.add(activeTab);
+    set.add(baseTab);
+    (availableLogSheets || []).forEach(name => {
+        const clean = String(name || "").trim();
+        if (clean) set.add(clean);
+    });
+
+    const monthlyTabs = [];
+    const otherTabs = [];
+    set.forEach(name => {
+        if (/^\d{4}-\d{2}$/.test(name)) monthlyTabs.push(name);
+        else otherTabs.push(name);
+    });
+    monthlyTabs.sort((a, b) => b.localeCompare(a));
+    otherTabs.sort((a, b) => a.localeCompare(b));
+
+    const ordered = [...monthlyTabs, ...otherTabs];
+    sel.innerHTML = ordered.map(name => {
+        const suffix = (name === currentMonth) ? " (Current)" : (name === baseTab ? " (Legacy)" : "");
+        return `<option value="${escapeHtml(name)}">${escapeHtml(name + suffix)}</option>`;
+    }).join("");
+    sel.value = activeTab;
+}
+
+async function refreshLogsSheetSelector() {
+    renderLogsSheetSelectorUI();
+    try {
+        const resp = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=listLogSheets&t=${Date.now()}`, { method: 'GET' }, 10000);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data && data.success && Array.isArray(data.sheets)) {
+            availableLogSheets = data.sheets.map(s => String(s || "").trim()).filter(Boolean);
+            renderLogsSheetSelectorUI();
+        }
+    } catch (e) {}
+}
+
+async function onLogsSheetSelectChange(val) {
+    if (!(isSuperAdmin() || isAdminTL())) return;
+    activeLogsSheetOverride = String(val || "").trim();
+    renderLogsSheetSelectorUI();
+    updateSyncStatusBadge("syncing", `🔄 Loading ${getActiveLogsWorksheetName()}...`);
+    await fetchFromGoogleSheets();
+}
+
+async function searchAllTabsCloud() {
+    const q = String(document.getElementById('searchInput')?.value || '').trim();
+    if (!q) {
+        showToast("Type a ticket #, name, or keyword first before searching all tabs.", "warning");
+        return;
+    }
+    const btn = document.getElementById('btnGlobalSearchAllTabs');
+    const origText = btn ? btn.textContent : '🌐 All Tabs';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Searching...'; }
+    try {
+        const resp = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=searchLogs&q=${encodeURIComponent(q)}&limit=150&t=${Date.now()}`, { method: 'GET' }, 25000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data && data.success && Array.isArray(data.results)) {
+            const matchedTickets = data.results.map((item, idx) => normalizeTicketObject(item, idx));
+            AppState.tickets = matchedTickets;
+            logsCurrentPage = 1;
+            clearDateFilter();
+            renderTable();
+            updateKPIs();
+            showToast(`Found ${matchedTickets.length} matching log(s) across all tabs.${data.truncated ? ' (Showing first 150)' : ''}`);
+        } else {
+            showToast((data && data.error) || "Global search returned no results.", "warning");
+        }
+    } catch (e) {
+        showToast("Global search failed. Make sure Code.gs v103 is deployed.", "error");
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
+}
+
+async function rebuildMonthlySummariesCloud() {
+    const btn = document.getElementById('btnRebuildMonthlySummaries');
+    const origText = btn ? btn.textContent : '🔄 Rebuild Monthly Summaries';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Rebuilding...'; }
+    try {
+        const resp = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=rebuildMonthlySummaries&t=${Date.now()}`, { method: 'GET' }, 30000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data && data.success) {
+            showToast(`Rebuilt _MonthlySummary for ${data.monthsRebuilt || 0} monthly tab(s).`);
+        } else {
+            showToast((data && data.error) || "Failed to rebuild monthly summaries.", "error");
+        }
+    } catch (e) {
+        showToast("Rebuild failed. Make sure Code.gs v103 is deployed.", "error");
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
 }
 
 function hasPendingSettingsSync() {
@@ -4072,6 +4427,7 @@ function computeSettingsSyncSignature(s) {
             enableResponderClipboard: s.enableResponderClipboard !== false,
             enableFollowupsTab: s.enableFollowupsTab !== false,
             logsWorksheetName: String(s.integrations?.logsWorksheetName || "").trim(),
+            yearlySpreadsheets: s.integrations?.yearlySpreadsheets || {},
             systemName: String(s.preferences?.systemName || "").trim()
         });
     } catch (e) {
@@ -4374,15 +4730,37 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
 }
 
 async function fetchFromGoogleSheets(options = {}) {
+    const targetSheet = getActiveLogsWorksheetName();
     try {
-        let response = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 14000);
+        let response = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(targetSheet)}&t=${Date.now()}`, { method: 'GET' }, 14000);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         let result = await response.json();
         if (Array.isArray(result)) {
+            lastLoadedLogsSheetName = targetSheet;
             const validRows = result.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
-            const rawCloudTickets = validRows.map((item, idx) => normalizeTicketObject(item, idx));
+            const rawCloudTickets = validRows.map((item, idx) => normalizeTicketObject({ ...item, _sheetName: item._sheetName || targetSheet }, idx));
+            if (targetSheet && !availableLogSheets.includes(targetSheet)) {
+                availableLogSheets.push(targetSheet);
+                renderLogsSheetSelectorUI();
+            }
             reconcilePendingQueueWithCloudRows(rawCloudTickets);
+            const activeSearchQ = String(document.getElementById('searchInput')?.value || '').trim();
+            const preservedGlobalRows = (activeSearchQ.length >= 2 && Array.isArray(AppState.tickets))
+                ? AppState.tickets.filter(t => t && t._fromGlobalSearch)
+                : [];
             AppState.tickets = mergeQueuedTicketsIntoList(rawCloudTickets);
+            if (preservedGlobalRows.length > 0) {
+                const baseKeys = new Set(AppState.tickets.map(t =>
+                    `${String(t.referralNo || '').trim().toLowerCase()}|${formatCleanDate(t.dateReceived)}|${String(t._sheetName || '')}`
+                ));
+                preservedGlobalRows.forEach(gr => {
+                    const k = `${String(gr.referralNo || '').trim().toLowerCase()}|${formatCleanDate(gr.dateReceived)}|${String(gr._sheetName || '')}`;
+                    if (!baseKeys.has(k)) {
+                        AppState.tickets.push(gr);
+                        baseKeys.add(k);
+                    }
+                });
+            }
             saveStorage();
             if (!options.skipRender) {
                 renderTable();
@@ -4398,8 +4776,9 @@ async function fetchFromGoogleSheets(options = {}) {
             return true;
         }
     } catch(e) {
+        const preservedGlobal = getActivePreservedGlobalRows();
         loadStorage();
-        AppState.tickets = mergeQueuedTicketsIntoList(AppState.tickets);
+        AppState.tickets = mergePreservedGlobalRows(mergeQueuedTicketsIntoList(AppState.tickets), preservedGlobal);
         if (!options.skipRender) {
             renderTable();
             updateKPIs();
@@ -4446,6 +4825,7 @@ function normalizeTicketObject(raw, idx) {
 
     return {
         rowIndex: raw.rowIndex || raw['#'] || (idx + 2),
+        _sheetName: String(raw._sheetName || raw.sheetName || '').trim(),
         adminNo: String(raw.adminNo || raw['ADMIN NO.'] || '').trim(),
         platform: String(raw.platform || raw['PLATFORM'] || 'FACEBOOK').trim(),
         referralNo: refNo,
@@ -4469,13 +4849,90 @@ function normalizeTicketObject(raw, idx) {
     };
 }
 
+const IDB_DB_NAME = 'LTO_CPAO_IDB_2026';
+const IDB_STORE_NAME = 'cache';
+const IDB_TICKETS_KEY = 'tickets';
+
+function openTicketsIDB() {
+    return new Promise((resolve) => {
+        if (typeof indexedDB === 'undefined') { resolve(null); return; }
+        try {
+            const req = indexedDB.open(IDB_DB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+                    db.createObjectStore(IDB_STORE_NAME);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+        } catch (e) {
+            resolve(null);
+        }
+    });
+}
+
+async function saveTicketsToIndexedDB(tickets) {
+    const db = await openTicketsIDB();
+    if (!db) return false;
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+            tx.objectStore(IDB_STORE_NAME).put(tickets, IDB_TICKETS_KEY);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+        } catch (e) {
+            resolve(false);
+        }
+    });
+}
+
+async function loadTicketsFromIndexedDB() {
+    const db = await openTicketsIDB();
+    if (!db) return null;
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+            const req = tx.objectStore(IDB_STORE_NAME).get(IDB_TICKETS_KEY);
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : null);
+            req.onerror = () => resolve(null);
+        } catch (e) {
+            resolve(null);
+        }
+    });
+}
+
 function loadStorage() {
-    const saved = localStorage.getItem('LTO_CPAO_TICKETS_2026');
-    if (saved) AppState.tickets = JSON.parse(saved);
+    try {
+        const saved = localStorage.getItem('LTO_CPAO_TICKETS_2026');
+        if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) AppState.tickets = parsed;
+        }
+    } catch (e) {}
+    if (!AppState.tickets || AppState.tickets.length === 0) {
+        loadTicketsFromIndexedDB().then(idbTickets => {
+            if (Array.isArray(idbTickets) && idbTickets.length > 0 && (!AppState.tickets || AppState.tickets.length === 0)) {
+                AppState.tickets = idbTickets;
+                renderTable();
+                updateKPIs();
+            }
+        });
+    }
 }
 
 function saveStorage() {
-    localStorage.setItem('LTO_CPAO_TICKETS_2026', JSON.stringify(AppState.tickets));
+    const cacheList = (Array.isArray(AppState.tickets) ? AppState.tickets : []).filter(t => !(t && t._fromGlobalSearch));
+    saveTicketsToIndexedDB(cacheList);
+    try {
+        if (cacheList.length <= 3500) {
+            localStorage.setItem('LTO_CPAO_TICKETS_2026', JSON.stringify(cacheList));
+        } else {
+            localStorage.removeItem('LTO_CPAO_TICKETS_2026');
+        }
+    } catch (e) {
+        try { localStorage.removeItem('LTO_CPAO_TICKETS_2026'); } catch (err) {}
+    }
     updateKPIs();
 }
 
@@ -6983,8 +7440,11 @@ function matchesReportPlatformFilter(upperPlatName, filterPlatUpper) {
     return u === f;
 }
 
-function generateReport() {
+let reportGenerationSeq = 0;
+
+async function generateReport() {
     if (!canUserGenerateReports()) return;
+    const mySeq = ++reportGenerationSeq;
     setReportPreviewEditState(false);
     ensureCategoryGroupsInitialized();
     populateReportFilterDropdowns();
@@ -7040,57 +7500,128 @@ function generateReport() {
     const platformDisplayMap = {};
     savedPortalsList.forEach(p => { platformDisplayMap[p] = p; });
 
-    // Single-pass scan over logs for the selected date range
+    // Phase 3A: Fast hybrid summary fetch (_MonthlySummary for full months + server-side rollup for partial/legacy)
+    let summaryBuckets = null;
+    let allTickets = Array.isArray(AppState.tickets) ? AppState.tickets : [];
+    if ((isAutoMonthlyTabsEnabled() || (startISO && endISO)) && navigator.onLine !== false) {
+        try {
+            const previewEl = document.getElementById('reportPreviewDocument');
+            if (previewEl && !previewEl.innerHTML.trim()) {
+                previewEl.innerHTML = `<div class="p-8 text-center text-slate-500 text-xs font-semibold">🔄 Consolidating report from monthly summaries...</div>`;
+            }
+            const sumUrl = `${getActiveSettingsAppsScriptUrl()}?action=getConsolidatedReport&from=${encodeURIComponent(startISO)}&to=${encodeURIComponent(endISO)}&t=${Date.now()}`;
+            const sumResp = await fetchWithTimeout(sumUrl, { method: 'GET' }, 20000);
+            if (mySeq !== reportGenerationSeq) return;
+            if (sumResp.ok) {
+                const sumData = await sumResp.json();
+                if (mySeq !== reportGenerationSeq) return;
+                if (sumData && sumData.success && Array.isArray(sumData.buckets)) {
+                    summaryBuckets = sumData.buckets;
+                }
+            }
+        } catch (e) {}
+
+        if (!summaryBuckets) {
+            try {
+                const rangeUrl = `${getActiveSettingsAppsScriptUrl()}?action=getLogsRange&from=${encodeURIComponent(startISO)}&to=${encodeURIComponent(endISO)}&t=${Date.now()}`;
+                const rangeResp = await fetchWithTimeout(rangeUrl, { method: 'GET' }, 20000);
+                if (mySeq !== reportGenerationSeq) return;
+                if (rangeResp.ok) {
+                    const rangeData = await rangeResp.json();
+                    if (mySeq !== reportGenerationSeq) return;
+                    if (Array.isArray(rangeData)) {
+                        const cloudRangeTickets = rangeData
+                            .filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'))
+                            .map((item, idx) => normalizeTicketObject(item, idx));
+                        const mergedMap = new Map();
+                        cloudRangeTickets.forEach(item => {
+                            const k = `${String(item.referralNo || '').trim().toLowerCase()}|${formatCleanDate(item.dateReceived)}`;
+                            mergedMap.set(k, item);
+                        });
+                        (AppState.tickets || []).forEach(item => {
+                            const k = `${String(item.referralNo || '').trim().toLowerCase()}|${formatCleanDate(item.dateReceived)}`;
+                            if (!mergedMap.has(k)) mergedMap.set(k, item);
+                        });
+                        allTickets = Array.from(mergedMap.values());
+                    }
+                }
+            } catch (e) {}
+        }
+    }
+    if (mySeq !== reportGenerationSeq) return;
+
     const periodAllLogs = [];
     const filtered = [];
-    const allTickets = Array.isArray(AppState.tickets) ? AppState.tickets : [];
 
-    for (let i = 0; i < allTickets.length; i++) {
-        const t = allTickets[i];
-        if (!t) continue;
-        const cleanDate = formatCleanDate(t.dateReceived || t['DATE RECEIVED'] || '');
-        if (!cleanDate) continue;
-        const iso = mmddyyyyToISO(cleanDate);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
-        if (startISO && iso < startISO) continue;
-        if (endISO && iso > endISO) continue;
-
-        const normCat = normalizeCategoryLabel(t.category);
+    const pushEnrichedEntry = (rawCat, rawPlat, countVal, closedVal) => {
+        const cnt = Number(countVal || 0);
+        if (cnt <= 0) return;
+        const normCat = normalizeCategoryLabel(rawCat);
         const catGroup = getGroupFast(normCat);
-        const rawPlat = String(t.platform || '').trim();
-        const candidateUpperPlat = rawPlat ? rawPlat.toUpperCase() : "UNSPECIFIED";
+        const cleanPlat = String(rawPlat || '').trim();
+        const candidateUpperPlat = cleanPlat ? cleanPlat.toUpperCase() : "UNSPECIFIED";
         const validatedUpperPlat = (candidateUpperPlat === "UNSPECIFIED" || isValidPortalColumnName(candidateUpperPlat))
             ? candidateUpperPlat
             : "UNSPECIFIED";
         const upperPlat = getReportPortalKey(validatedUpperPlat, filterPlatUpper);
-        const rawStatus = String(t.status || '').trim().toLowerCase();
-        const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
 
-        if (upperPlat !== "UNSPECIFIED") {
-            activePortalsSet.add(upperPlat);
-        }
+        if (upperPlat !== "UNSPECIFIED") activePortalsSet.add(upperPlat);
         if (!platformDisplayMap[upperPlat]) {
-            platformDisplayMap[upperPlat] = upperPlat === "UNSPECIFIED" ? "UNSPECIFIED" : (rawPlat.toUpperCase() || "UNSPECIFIED");
+            platformDisplayMap[upperPlat] = upperPlat === "UNSPECIFIED" ? "UNSPECIFIED" : (cleanPlat.toUpperCase() || "UNSPECIFIED");
         }
         if (!isStrictTicketOrIdValue(normCat)) allConcernNamesSet.add(normCat);
 
         const enriched = {
-            ticket: t,
             normCat,
             catGroup,
             upperPlat,
-            isClosed
+            count: cnt,
+            closedCount: Number(closedVal || 0)
         };
         periodAllLogs.push(enriched);
 
-        if (filterGroup && catGroup !== filterGroup) continue;
-        if (filterCat && normCat !== filterCat) continue;
-        if (filterPlatUpper && !matchesReportPlatformFilter(upperPlat, filterPlatUpper)) continue;
+        if (filterGroup && catGroup !== filterGroup) return;
+        if (filterCat && normCat !== filterCat) return;
+        if (filterPlatUpper && !matchesReportPlatformFilter(upperPlat, filterPlatUpper)) return;
         filtered.push(enriched);
+    };
+
+    if (summaryBuckets) {
+        for (let b = 0; b < summaryBuckets.length; b++) {
+            const bk = summaryBuckets[b];
+            pushEnrichedEntry(bk.category, bk.platform, bk.total, bk.closed);
+        }
+        // Include any unsynced offline queued adds in the date range
+        const pendingAdds = (loadPendingSyncQueue() || []).filter(q => !q.isEditing && q.ticketObj);
+        for (let p = 0; p < pendingAdds.length; p++) {
+            const t = pendingAdds[p].ticketObj;
+            const cleanDate = formatCleanDate(t.dateReceived || '');
+            const iso = cleanDate ? mmddyyyyToISO(cleanDate) : '';
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+            if (startISO && iso < startISO) continue;
+            if (endISO && iso > endISO) continue;
+            const rawStatus = String(t.status || '').trim().toLowerCase();
+            const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
+            pushEnrichedEntry(t.category, t.platform, 1, isClosed ? 1 : 0);
+        }
+    } else {
+        for (let i = 0; i < allTickets.length; i++) {
+            const t = allTickets[i];
+            if (!t) continue;
+            const cleanDate = formatCleanDate(t.dateReceived || t['DATE RECEIVED'] || '');
+            if (!cleanDate) continue;
+            const iso = mmddyyyyToISO(cleanDate);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+            if (startISO && iso < startISO) continue;
+            if (endISO && iso > endISO) continue;
+            const rawStatus = String(t.status || '').trim().toLowerCase();
+            const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
+            pushEnrichedEntry(t.category, t.platform, 1, isClosed ? 1 : 0);
+        }
     }
 
-    const totalReceived = filtered.length;
-    const resolvedCount = filtered.filter(item => item.isClosed).length;
+    const totalReceived = filtered.reduce((sum, item) => sum + item.count, 0);
+    const resolvedCount = filtered.reduce((sum, item) => sum + item.closedCount, 0);
     const pendingCount = totalReceived - resolvedCount;
     const overallEfficiency = totalReceived > 0 ? ((resolvedCount / totalReceived) * 100).toFixed(1) : "0.0";
 
@@ -7108,7 +7639,7 @@ function generateReport() {
     for (let i = 0; i < filtered.length; i++) {
         const cName = filtered[i].normCat;
         if (!cName || isStrictTicketOrIdValue(cName)) continue;
-        concernCounts[cName] = (concernCounts[cName] || 0) + 1;
+        concernCounts[cName] = (concernCounts[cName] || 0) + filtered[i].count;
     }
 
     const sortedAllConcerns = Object.entries(concernCounts)
@@ -7243,9 +7774,9 @@ function generateReport() {
     for (let i = 0; i < masterSourceLogs.length; i++) {
         const item = masterSourceLogs[i];
         const cKey = item.normCat.toLowerCase();
-        masterConcernCounts[item.normCat] = (masterConcernCounts[item.normCat] || 0) + 1;
+        masterConcernCounts[item.normCat] = (masterConcernCounts[item.normCat] || 0) + item.count;
         const mKey = `${cKey}||${item.upperPlat}`;
-        matrixCounts[mKey] = (matrixCounts[mKey] || 0) + 1;
+        matrixCounts[mKey] = (matrixCounts[mKey] || 0) + item.count;
     }
 
     const allConcernsList = Array.from(allConcernNamesSet)
@@ -7387,9 +7918,9 @@ function generateReport() {
         if (!portalStatsMap[pKey]) {
             portalStatsMap[pKey] = { ack: 0, res: 0, pend: 0 };
         }
-        portalStatsMap[pKey].ack++;
-        if (item.isClosed) portalStatsMap[pKey].res++;
-        else portalStatsMap[pKey].pend++;
+        portalStatsMap[pKey].ack += item.count;
+        portalStatsMap[pKey].res += item.closedCount;
+        portalStatsMap[pKey].pend += (item.count - item.closedCount);
 
         if (!seenFilteredPortal.has(pKey)) {
             seenFilteredPortal.add(pKey);
@@ -8145,9 +8676,16 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
     const statusClean = String(t.status || '').trim();
     const remarksClean = String(t.remarks || '').trim();
 
+    const autoMonthly = isAutoMonthlyTabsEnabled();
+    const isAddAction = ["addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append"].includes(actionName);
+    const targetSheet = isAddAction
+        ? (autoMonthly ? getMonthlyTabNameFromDate(formattedDate) : getActiveLogsWorksheetName())
+        : (String(t._sheetName || '').trim() || getActiveLogsWorksheetName());
+
     return {
         action: actionName,
-        sheet: getActiveLogsWorksheetName(),
+        sheet: targetSheet,
+        autoMonthlyTabs: autoMonthly,
         rowIndex: cleanRow,
         row: cleanRow,
         id: cleanRow,
@@ -9457,11 +9995,25 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
                                 String(item.referralNo || '').trim().toLowerCase() === String(newTicket.referralNo || '').trim().toLowerCase() &&
                                 String(item.dateReceived || '').trim() === String(newTicket.dateReceived || '').trim()
                             );
+                            const savedSheetName = String((resData && resData.sheetName) || (!isEditing && isAutoMonthlyTabsEnabled() ? getMonthlyTabNameFromDate(newTicket.dateReceived) : '')).trim();
+                            if (savedSheetName) {
+                                if (!availableLogSheets.includes(savedSheetName)) {
+                                    availableLogSheets.push(savedSheetName);
+                                }
+                                if (savedIdx >= 0) {
+                                    AppState.tickets[savedIdx]._sheetName = savedSheetName;
+                                }
+
+                                renderLogsSheetSelectorUI();
+                            }
                             if (savedIdx >= 0 && resData && resData.rowIndex) {
                                 AppState.tickets[savedIdx].rowIndex = resData.rowIndex;
                                 saveStorage();
+                                if (!isEditing && savedSheetName && savedSheetName !== getActiveLogsWorksheetName()) {
+                                    fetchFromGoogleSheets();
+                                }
                             } else if (!isEditing) {
-                                fetchFromGoogleSheets({ skipRender: true });
+                                fetchFromGoogleSheets({ skipRender: false });
                             }
 
                             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
@@ -10053,6 +10605,45 @@ function closeViewTicketModal() {
     if (modal) modal.style.display = 'none';
 }
 
+let logsCurrentPage = 1;
+let logsPageSize = 100;
+let logsTotalPages = 1;
+let lastLogsFilterSig = '';
+
+function goToLogsPage(pageNum) {
+    const p = Math.max(1, Math.min(logsTotalPages || 1, parseInt(pageNum, 10) || 1));
+    if (p === logsCurrentPage) return;
+    logsCurrentPage = p;
+    renderTable();
+    const tableScroll = document.querySelector('#viewLogs .overflow-auto');
+    if (tableScroll) tableScroll.scrollTop = 0;
+}
+
+function changeLogsPageSize(val) {
+    logsPageSize = (val === 'all') ? 0 : (parseInt(val, 10) || 100);
+    logsCurrentPage = 1;
+    renderTable();
+}
+
+function updateLogsPaginationUI(totalFiltered, startIdx, endIdx) {
+    const infoEl = document.getElementById('logsPageInfo');
+    const indEl = document.getElementById('logsPageIndicator');
+    const firstBtn = document.getElementById('btnLogsFirstPage');
+    const prevBtn = document.getElementById('btnLogsPrevPage');
+    const nextBtn = document.getElementById('btnLogsNextPage');
+    const lastBtn = document.getElementById('btnLogsLastPage');
+    if (infoEl) {
+        infoEl.textContent = totalFiltered === 0
+            ? 'Showing 0 of 0 tickets'
+            : `Showing ${startIdx + 1}–${endIdx} of ${totalFiltered.toLocaleString()} tickets`;
+    }
+    if (indEl) indEl.textContent = `Page ${logsCurrentPage} / ${logsTotalPages}`;
+    if (firstBtn) firstBtn.disabled = logsCurrentPage <= 1;
+    if (prevBtn) prevBtn.disabled = logsCurrentPage <= 1;
+    if (nextBtn) nextBtn.disabled = logsCurrentPage >= logsTotalPages;
+    if (lastBtn) lastBtn.disabled = logsCurrentPage >= logsTotalPages;
+}
+
 function renderTable() {
     renderPendingEditApprovalsPanel();
     const tbody = document.getElementById('ticketTableBody');
@@ -10125,11 +10716,28 @@ function renderTable() {
         return true;
     });
 
+    const filterSig = [q, platFilter, statFilter, actionFilter, catFilter, dateFilter, scopeFilter].join('|');
+    if (filterSig !== lastLogsFilterSig) {
+        logsCurrentPage = 1;
+        lastLogsFilterSig = filterSig;
+    }
+
     updateKPIs();
     if (filtered.length === 0) {
+        logsTotalPages = 1;
+        logsCurrentPage = 1;
+        updateLogsPaginationUI(0, 0, 0);
         tbody.innerHTML = `<tr><td colspan="14" class="text-center py-8 text-slate-400 text-xs">No ticket logs found matching your filters. Click <strong>+ New Log</strong> above to add one!</td></tr>`;
         return;
     }
+
+    const effectivePageSize = logsPageSize > 0 ? logsPageSize : filtered.length;
+    logsTotalPages = Math.max(1, Math.ceil(filtered.length / effectivePageSize));
+    if (logsCurrentPage > logsTotalPages) logsCurrentPage = logsTotalPages;
+    const pageStart = (logsCurrentPage - 1) * effectivePageSize;
+    const pageEnd = Math.min(filtered.length, pageStart + effectivePageSize);
+    const pagedRows = filtered.slice(pageStart, pageEnd);
+    updateLogsPaginationUI(filtered.length, pageStart, pageEnd);
 
     const userColorMap = {};
     AppState.users.forEach(u => {
@@ -10142,7 +10750,7 @@ function renderTable() {
     }
 
     const rowsHtmlParts = [];
-    filtered.forEach((t, idx) => {
+    pagedRows.forEach((t, idx) => {
         const isClosed = t.status && t.status.toLowerCase() === 'closed';
         const badgeClass = isClosed ? 'badge-closed' : 'badge-pending';
         const statusText = t.status || 'Closed';

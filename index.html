@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261204v100" />
+<link rel="stylesheet" href="style.css?v=20261204v104" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -284,13 +284,14 @@
             </button>
         </div>
 
-        <div class="glass-panel rounded-xl p-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 overflow-x-auto">
-            <div class="flex flex-wrap lg:flex-nowrap items-center gap-1.5 flex-1 min-w-0">
+        <div class="glass-panel rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
                 <button type="button" onclick="openAddModal()" class="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-extrabold shadow transition flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer">
                     <span>+</span> <span>New Log</span>
                 </button>
 
                 <input type="text" id="searchInput" oninput="debouncedRenderTable()" placeholder="Search ticket #, complainant, category, admin..." aria-label="Search ticket logs" class="bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-lg px-2.5 py-2 text-xs text-white w-44 xl:w-52 shrink-0 outline-none" />
+                <span id="globalSearchBadge" class="hidden text-[10px] font-bold px-2 py-1 rounded bg-sky-900/60 border border-sky-500/40 text-sky-300 shrink-0 whitespace-nowrap">🌐 All Tabs</span>
 
                 <select id="filterPlatform" onchange="renderTable()" aria-label="Filter by platform" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs text-slate-200 shrink-0 outline-none">
                     <option value="">All Platforms</option>
@@ -309,7 +310,7 @@
                 </select>
 
                 <div class="inline-flex flex-nowrap items-center gap-1 shrink-0 whitespace-nowrap">
-                    <input type="hidden" id="filterDate" onchange="renderTable()" />
+                    <input type="hidden" id="filterDate" onchange="onLogsFilterDateChange()" />
                     <input type="text" id="filterDateDisplay" readonly onclick="openSystemDatePicker('filterDate', this)" placeholder="MM/DD/YYYY" aria-label="Filter by date received" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs font-mono text-slate-200 w-24 cursor-pointer outline-none shrink-0" />
                     <button type="button" onclick="openSystemDatePicker('filterDate', this)" title="Pick Date" class="px-2 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs cursor-pointer shrink-0 whitespace-nowrap">📅</button>
                     <button type="button" onclick="setFilterDateToday()" class="px-2 py-2 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 whitespace-nowrap">Today</button>
@@ -317,8 +318,12 @@
                 </div>
             </div>
 
-            <div class="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0 whitespace-nowrap">
                 <button type="button" id="btnDeleteAllDateLogs" onclick="deleteAllLogsForSelectedDate()" class="hidden px-2.5 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-extrabold shadow transition shrink-0 cursor-pointer">🗑️ Delete All (Date)</button>
+                <div id="logsSheetSelectorGroup" class="hidden inline-flex items-center gap-1.5">
+                    <label for="logsSheetSelector" class="text-[11px] font-bold text-slate-400">Tab:</label>
+                    <select id="logsSheetSelector" onchange="onLogsSheetSelectChange(this.value)" title="Switch active worksheet / month tab (Superadmin &amp; AdminTL)" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs font-mono text-sky-300 outline-none max-w-[170px]"></select>
+                </div>
                 <label for="superadminViewScope" class="text-[11px] font-bold text-slate-400">Scope:</label>
                 <select id="superadminViewScope" onchange="renderTable()" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs font-bold text-amber-300 outline-none">
                     <option value="all">All Team Logs</option>
@@ -337,6 +342,28 @@
                     </thead>
                     <tbody id="ticketTableBody"></tbody>
                 </table>
+            </div>
+            <div id="logsPaginationBar" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-t border-slate-800 bg-slate-950/60 text-[11px] text-slate-300">
+                <div id="logsPageInfo" class="font-mono text-slate-400">Showing 0 of 0 tickets</div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <label class="flex items-center gap-1.5 text-slate-400">
+                        <span>Rows:</span>
+                        <select id="logsPageSizeSelect" onchange="changeLogsPageSize(this.value)" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-white outline-none">
+                            <option value="50">50</option>
+                            <option value="100" selected>100</option>
+                            <option value="200">200</option>
+                            <option value="500">500</option>
+                            <option value="all">All</option>
+                        </select>
+                    </label>
+                    <div class="flex items-center gap-1">
+                        <button type="button" id="btnLogsFirstPage" onclick="goToLogsPage(1)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded text-[11px] font-bold cursor-pointer">« First</button>
+                        <button type="button" id="btnLogsPrevPage" onclick="goToLogsPage(logsCurrentPage - 1)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded text-[11px] font-bold cursor-pointer">‹ Prev</button>
+                        <span id="logsPageIndicator" class="px-2 font-mono font-bold text-sky-300">Page 1 / 1</span>
+                        <button type="button" id="btnLogsNextPage" onclick="goToLogsPage(logsCurrentPage + 1)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded text-[11px] font-bold cursor-pointer">Next ›</button>
+                        <button type="button" id="btnLogsLastPage" onclick="goToLogsPage(logsTotalPages)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded text-[11px] font-bold cursor-pointer">Last »</button>
+                    </div>
+                </div>
             </div>
         </div>
     </section>
@@ -958,13 +985,25 @@
                         <input type="text" id="cfgIntUsersSheet" oninput="onSettingsControlChange()" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white outline-none" />
                     </div>
                     <div>
-                        <label for="cfgIntLogsSheet" class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Logs Worksheet Tab</label>
+                        <label for="cfgIntLogsSheet" class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Legacy / Fallback Logs Tab</label>
                         <input type="text" id="cfgIntLogsSheet" oninput="onSettingsControlChange()" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white outline-none" />
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 pb-1">
+                        <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                            <input type="checkbox" id="cfgIntAutoMonthlyTabs" onchange="onSettingsControlChange()" class="accent-sky-500" />
+                            <span>Auto-Create Monthly Tabs (<span class="font-mono text-sky-300">YYYY-MM</span>)</span>
+                        </label>
+                        <button type="button" id="btnRebuildMonthlySummaries" onclick="rebuildMonthlySummariesCloud()" title="Rebuild _MonthlySummary cache from all YYYY-MM tabs" class="px-2.5 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded text-[11px] font-bold cursor-pointer">🔄 Rebuild Monthly Summaries</button>
                     </div>
                     <label class="flex items-center gap-2 text-xs font-semibold text-slate-200 pb-2 cursor-pointer">
                         <input type="checkbox" id="cfgIntAutoQueue" onchange="onSettingsControlChange()" class="rounded" />
                         <span>Auto-Queue Offline Writes</span>
                     </label>
+                    <div class="md:col-span-2 pt-2 border-t border-slate-800/80">
+                        <label for="cfgIntYearlySpreadsheets" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Yearly Archive Spreadsheets (Optional — for 3–5+ Year Scaling)</label>
+                        <textarea id="cfgIntYearlySpreadsheets" rows="2" oninput="onSettingsControlChange()" placeholder="2027 = https://docs.google.com/spreadsheets/d/YOUR_2027_SHEET_ID/edit&#10;2028 = https://docs.google.com/spreadsheets/d/YOUR_2028_SHEET_ID/edit" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-sky-300 outline-none"></textarea>
+                        <p class="text-[10px] text-slate-500 mt-1">One per line (<span class="font-mono text-slate-400">YEAR = Google Sheet URL or ID</span>). Unconfigured years automatically stay in the main spreadsheet.</p>
+                    </div>
                 </div>
             </div>
 
@@ -1929,7 +1968,7 @@
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
 
-<script src="app.js?v=20261204v100"></script>
+<script src="app.js?v=20261204v104"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">

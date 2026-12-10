@@ -130,17 +130,21 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     } catch (err) {}
 
-    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
+    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbwFiDcyaWHZpEsRJsd47SSFZtGiv2GDAlIfVv_DFaHXzOUGc_DBO0GmW8Ku6kP1bHZk/exec';
 
     const getCandidateScriptUrls = () => {
-        const urls = [defaultScriptUrl];
+        const urls = [];
         try {
             const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
             const sObj = sRaw ? JSON.parse(sRaw) : null;
-            if (sObj && sObj.integrations && sObj.integrations.appsScriptUrl && sObj.integrations.appsScriptUrl !== defaultScriptUrl) {
-                urls.push(sObj.integrations.appsScriptUrl);
+            const savedUrl = sObj && sObj.integrations && String(sObj.integrations.appsScriptUrl || '').trim();
+            if (savedUrl && /^https?:\/\//i.test(savedUrl)) {
+                urls.push(savedUrl);
             }
         } catch (e) {}
+        if (!urls.includes(defaultScriptUrl)) {
+            urls.push(defaultScriptUrl);
+        }
         return urls;
     };
 
@@ -399,7 +403,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(prefetchedSettingsPromise);
-    window.location.href = 'index.html?v=20261204v100';
+    window.location.href = 'index.html?v=20261204v104';
 });
 </script>
 <script>
@@ -424,7 +428,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261204v100';
+    var CURRENT_LOGIN_BUILD = '20261204v104';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
@@ -469,7 +473,7 @@ function backToFpStep1() {
 }
 
 function getActiveOtpScriptUrl() {
-    const fallback = 'https://script.google.com/macros/s/AKfycbwkb0nvcKcU6UtbDEjztjh6reEbYJq0wKGgvvy3RPUhcO7CdVHhU38ozLpVR0aNH9sx/exec';
+    const fallback = 'https://script.google.com/macros/s/AKfycbwFiDcyaWHZpEsRJsd47SSFZtGiv2GDAlIfVv_DFaHXzOUGc_DBO0GmW8Ku6kP1bHZk/exec';
     try {
         const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
         const sObj = sRaw ? JSON.parse(sRaw) : null;
