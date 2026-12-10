@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261210v105";
+const APP_BUILD_VERSION = "20261210v106";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -165,6 +165,7 @@ let AppState = {
     ],
     settings: {
         enableResponderClipboard: true,
+        enableFollowupsTab: true,
         categoryGroups: {
             "Licenses and Permits": [],
             "Vehicle Registration": [],
@@ -454,6 +455,7 @@ function canEndorseTicket(ticket) {
 function getDefaultSettingsObject() {
     return {
         enableResponderClipboard: true,
+        enableFollowupsTab: true,
         categoryGroups: {
             "Licenses and Permits": [],
             "Vehicle Registration": [],
@@ -754,6 +756,7 @@ function populateEnhancedSettingsUI() {
 
     settingsSnapshotBeforeEdit = JSON.stringify({
         enableResponderClipboard: s.enableResponderClipboard !== false,
+        enableFollowupsTab: s.enableFollowupsTab !== false,
         preferences: pref,
         notifications: notif,
         security: sec,
@@ -995,6 +998,7 @@ async function saveEnhancedSettingsForm() {
 
     settingsSnapshotBeforeEdit = JSON.stringify({
         enableResponderClipboard: AppState.settings.enableResponderClipboard,
+        enableFollowupsTab: AppState.settings.enableFollowupsTab !== false,
         preferences: AppState.settings.preferences,
         notifications: AppState.settings.notifications,
         security: AppState.settings.security,
@@ -1014,6 +1018,7 @@ function resetEnhancedSettingsToDefault() {
         async () => {
             const defs = getDefaultSettingsObject();
             AppState.settings.enableResponderClipboard = defs.enableResponderClipboard;
+            AppState.settings.enableFollowupsTab = defs.enableFollowupsTab;
             AppState.settings.preferences = { ...defs.preferences };
             AppState.settings.notifications = { ...defs.notifications };
             AppState.settings.security = { ...defs.security };
@@ -2438,10 +2443,15 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
         ? !!inc.enableResponderClipboard
         : (base.enableResponderClipboard !== undefined ? !!base.enableResponderClipboard : true);
 
+    const enableFollowups = inc.enableFollowupsTab !== undefined
+        ? !!inc.enableFollowupsTab
+        : (base.enableFollowupsTab !== undefined ? !!base.enableFollowupsTab : true);
+
     const out = {
         ...base,
         ...inc,
         enableResponderClipboard: enableClipboard,
+        enableFollowupsTab: enableFollowups,
         categoryGroups: mergedGroups,
         platforms: mergedPlatforms,
         ticketTypes: mergedTicketTypes,
@@ -2787,7 +2797,7 @@ function canUserManageUsers() { return isSuperAdmin() || (currentUser && current
 function canUserAccessSettings() { return isSuperAdmin() || (currentUser && currentUser.canAccessSettings === true); }
 function canUserEditWorkdayOffDates() { return isSuperAdmin() || isAdminTL(); }
 function isResponderClipboardEnabled() { return AppState.settings?.enableResponderClipboard !== false; }
-function isFollowupsTabEnabled() { return (AppState.settings?.enableFollowupsTab !== false) && (!currentUser || currentUser.canFollowups !== false); }
+function isFollowupsTabEnabled() { return (AppState.settings?.enableFollowupsTab !== false) && (isSuperAdmin() || !currentUser || currentUser.canFollowups !== false); }
 
 function updateUIPrivileges() {
     const btnReports = document.getElementById('tabBtnReports');
@@ -2846,12 +2856,13 @@ function updateUIPrivileges() {
             }
         }
     }
+    const globalFollowupsEnabled = AppState.settings?.enableFollowupsTab !== false;
     const fuToggleEl = document.getElementById('cfgEnableFollowupsTab');
     const fuStatusEl = document.getElementById('cfgFollowupsTabStatusLabel');
-    if (fuToggleEl) fuToggleEl.checked = followupsEnabled;
+    if (fuToggleEl) fuToggleEl.checked = globalFollowupsEnabled;
     if (fuStatusEl) {
-        fuStatusEl.textContent = followupsEnabled ? 'ENABLED' : 'DISABLED (OFF)';
-        fuStatusEl.className = followupsEnabled
+        fuStatusEl.textContent = globalFollowupsEnabled ? 'ENABLED' : 'DISABLED (OFF)';
+        fuStatusEl.className = globalFollowupsEnabled
             ? 'ml-1 text-[10px] font-extrabold text-emerald-400 uppercase'
             : 'ml-1 text-[10px] font-extrabold text-rose-400 uppercase';
     }
@@ -4625,6 +4636,7 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
         actionsTaken: settingsPayload.actionsTaken,
         statuses: settingsPayload.statuses,
         enableResponderClipboard: !!settingsPayload.enableResponderClipboard,
+        enableFollowupsTab: settingsPayload.enableFollowupsTab !== false,
         endorsementForm: settingsPayload.endorsementForm,
         reportColumns: settingsPayload.reportColumns,
         reportConfig: settingsPayload.reportConfig,
