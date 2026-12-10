@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261204v104";
+const APP_BUILD_VERSION = "20261210v105";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3422,9 +3422,11 @@ async function checkAndApplyRemoteBuildUpdate() {
         const m = htmlText.match(/app\.js\?v=([A-Za-z0-9_.-]+)/);
         if (m && m[1] && m[1] !== APP_BUILD_VERSION) {
             const url = new URL(window.location.href);
-            url.searchParams.set('v', m[1]);
-            url.searchParams.set('_r', String(Date.now()));
-            window.location.replace(url.toString());
+            if (url.searchParams.get('v') !== m[1]) {
+                url.searchParams.set('v', m[1]);
+                url.searchParams.set('_r', String(Date.now()));
+                window.location.replace(url.toString());
+            }
         }
     } catch (e) {}
 }
