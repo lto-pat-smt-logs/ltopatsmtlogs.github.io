@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwFiDcyaWHZpEsRJsd47SSFZtGiv2GDAlIfVv_DFaHXzOUGc_DBO0GmW8Ku6kP1bHZk/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
 const APP_BUILD_VERSION = "20261204v104";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
@@ -352,9 +352,15 @@ function isTicketOwnedByCurrentUser(ticket) {
     const uAdminRaw = String(currentUser.adminNo || deriveOperatorAdminNo(currentUser) || "").trim().toLowerCase();
     const uUsername = String(currentUser.username || "").trim().toLowerCase();
     const uName = String(currentUser.name || "").trim().toLowerCase();
+    const tCreatedBy = String(ticket.extraData?.createdByUsername || ticket.extraData?.operatorUsername || "").trim().toLowerCase();
 
-    const tDigits = tAdminRaw.replace(/\D/g, "");
-    const uDigits = (uAdminRaw || uUsername).replace(/\D/g, "");
+    if (uUsername && tCreatedBy && tCreatedBy === uUsername) {
+        return true;
+    }
+
+    const normDigits = (d) => d ? String(parseInt(d, 10)) : "";
+    const tDigits = normDigits(tAdminRaw.replace(/\D/g, ""));
+    const uDigits = normDigits((uAdminRaw || uUsername).replace(/\D/g, ""));
 
     if (uDigits && tDigits && uDigits === tDigits) {
         return true;
@@ -362,7 +368,7 @@ function isTicketOwnedByCurrentUser(ticket) {
     if (uAdminRaw && tAdminRaw === uAdminRaw) {
         return true;
     }
-    if (uUsername && (tAdminRaw === uUsername || tAdminRaw.includes(uUsername))) {
+    if (uUsername && (tAdminRaw === uUsername || tAdminRaw === `operator ${uUsername}` || tAdminRaw === `admin ${uUsername}`)) {
         return true;
     }
     if (uName && tAdminRaw === uName) {
@@ -3632,6 +3638,7 @@ async function initSystem() {
 }
 
 async function fetchAllCloudData() {
+    refreshLogsSheetSelector().catch(() => {});
     if (isManualCloudSyncing) return;
     isManualCloudSyncing = true;
     const syncStartedAt = performance.now();
@@ -4253,7 +4260,9 @@ function renderLogsSheetSelectorUI() {
     const set = new Set();
     if (isAutoMonthlyTabsEnabled()) set.add(currentMonth);
     set.add(activeTab);
-    set.add(baseTab);
+    if (!isAutoMonthlyTabsEnabled() || (availableLogSheets || []).length === 0) {
+        set.add(baseTab);
+    }
     (availableLogSheets || []).forEach(name => {
         const clean = String(name || "").trim();
         if (clean) set.add(clean);
@@ -10697,12 +10706,7 @@ function renderTable() {
             return !!searchMatch;
         }
         if (scopeFilter === 'my') {
-            const tAdminRaw = String(t.adminNo || '').trim().toLowerCase();
-            const tDigits = tAdminRaw.replace(/\D/g, '');
-            const matchesAdmin = myAdminDigits
-                ? (tDigits === myAdminDigits || tAdminRaw.includes(myAdminDigits))
-                : isTicketOwnedByCurrentUser(t);
-            if (!matchesAdmin) return false;
+            if (!isTicketOwnedByCurrentUser(t)) return false;
         }
         if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
         if (statFilter && String(t.status || '').trim().toLowerCase() !== statFilter.trim().toLowerCase()) return false;

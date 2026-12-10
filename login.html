@@ -130,7 +130,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     } catch (err) {}
 
-    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbwFiDcyaWHZpEsRJsd47SSFZtGiv2GDAlIfVv_DFaHXzOUGc_DBO0GmW8Ku6kP1bHZk/exec';
+    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbyFyJNVxS-Q2I7r8dGhg21LWU1GpQ_CvDp3XEIbGnzYMT_Qv-87XUHARO3A4Xs2jDfY/exec';
 
     const getCandidateScriptUrls = () => {
         const urls = [];
@@ -366,38 +366,50 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     // Start fetching cloud settings in parallel with cloud users verification
     const prefetchedSettingsPromise = fetchCloudSettingsForLogin();
 
+    let cloudUsersLoaded = false;
+    const findMatchedUser = (list) => {
+        const mUser = (Array.isArray(list) ? list : []).find(
+            item => String(item.username || '').trim().toLowerCase() === u.toLowerCase()
+        );
+        const sPass = mUser ? String(mUser.pass ?? mUser.password ?? '') : '';
+        const ok = !!mUser && (sPass === p || (sPass.trim() !== '' && sPass.trim() === p.trim()));
+        return { mUser, ok };
+    };
+
     try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6000);
         const candidateUrls = getCandidateScriptUrls();
         for (var ci = 0; ci < candidateUrls.length; ci++) {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
             try {
                 const resp = await fetch(candidateUrls[ci] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
                     method: 'GET',
                     mode: 'cors',
                     cache: 'no-store',
-                    signal: controller.signal
+                    ...(ctrl ? { signal: ctrl.signal } : {})
                 });
                 if (resp.ok) {
                     const data = await resp.json();
                     const cloudUsers = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
                     if (cloudUsers.length > 0) {
                         usersList = cloudUsers;
+                        cloudUsersLoaded = true;
                         localStorage.setItem('LTO_CPAO_USERS_2026', JSON.stringify(cloudUsers));
-                        break;
+                        if (findMatchedUser(cloudUsers).ok) {
+                            break;
+                        }
                     }
                 }
-            } catch (e2) {}
+            } catch (e2) {} finally {
+                if (tid) clearTimeout(tid);
+            }
         }
-        clearTimeout(timeoutId);
     } catch (err) {}
 
-    const matchedUser = usersList.find(
-        item => String(item.username || '').trim().toLowerCase() === u.toLowerCase()
-    );
+    const { mUser: matchedUser, ok: passMatches } = findMatchedUser(usersList);
 
-    if (!matchedUser || String(matchedUser.pass ?? matchedUser.password ?? '') !== p) {
-        showLoginError('Invalid username or password.');
+    if (!passMatches) {
+        showLoginError(cloudUsersLoaded ? 'Invalid username or password.' : 'Invalid username or password (could not reach cloud Users; check connection).');
         return;
     }
 
@@ -473,7 +485,7 @@ function backToFpStep1() {
 }
 
 function getActiveOtpScriptUrl() {
-    const fallback = 'https://script.google.com/macros/s/AKfycbwFiDcyaWHZpEsRJsd47SSFZtGiv2GDAlIfVv_DFaHXzOUGc_DBO0GmW8Ku6kP1bHZk/exec';
+    const fallback = 'https://script.google.com/macros/s/AKfycbyFyJNVxS-Q2I7r8dGhg21LWU1GpQ_CvDp3XEIbGnzYMT_Qv-87XUHARO3A4Xs2jDfY/exec';
     try {
         const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
         const sObj = sRaw ? JSON.parse(sRaw) : null;
