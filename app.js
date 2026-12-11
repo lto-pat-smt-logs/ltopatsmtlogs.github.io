@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261210v109";
+const APP_BUILD_VERSION = "20261211v114";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2347,13 +2347,27 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
         ? CATEGORY_GROUPS.reduce((sum, g) => sum + (Array.isArray(inc.categoryGroups?.[g]) ? inc.categoryGroups[g].length : 0), 0)
         : 0;
 
+    // Build case-insensitive lookup of incoming categoryGroups keys
+    const incGroupsNorm = {};
+    if (hasIncomingGroups) {
+        Object.keys(inc.categoryGroups).forEach(rawKey => {
+            const arr = Array.isArray(inc.categoryGroups[rawKey]) ? inc.categoryGroups[rawKey] : [];
+            const matchedGrp = CATEGORY_GROUPS.find(g => g.toLowerCase() === String(rawKey || '').trim().toLowerCase());
+            const targetKey = matchedGrp || "Other concerns";
+            if (!incGroupsNorm[targetKey]) incGroupsNorm[targetKey] = [];
+            incGroupsNorm[targetKey].push(...arr);
+        });
+    }
+    const totalIncCatsNormalized = CATEGORY_GROUPS.reduce((sum, g) => sum + (incGroupsNorm[g] ? incGroupsNorm[g].length : 0), 0);
+    const hasNonEmptyIncomingCats = totalIncCatsNormalized > 0 || (Array.isArray(inc.categories) && inc.categories.length > 0);
+
     CATEGORY_GROUPS.forEach(grp => {
         const localArr = Array.isArray(base.categoryGroups?.[grp]) ? base.categoryGroups[grp] : [];
-        const incArr = Array.isArray(inc.categoryGroups?.[grp]) ? inc.categoryGroups[grp] : [];
+        const incArr = Array.isArray(incGroupsNorm[grp]) ? incGroupsNorm[grp] : [];
         let chosen;
-        if (forceReplaceFromCloud && hasIncomingGroups) {
+        if (forceReplaceFromCloud && hasIncomingGroups && hasNonEmptyIncomingCats) {
             chosen = incArr;
-        } else if (preferIncomingCategories && hasIncomingGroups && totalIncomingCatsCount > 0 && incomingIsNewerOrAuthoritative) {
+        } else if (preferIncomingCategories && hasIncomingGroups && hasNonEmptyIncomingCats && incomingIsNewerOrAuthoritative) {
             chosen = incArr.length > 0 ? incArr : localArr;
         } else if (hasIncomingGroups) {
             chosen = Array.from(new Set([...localArr, ...incArr]));
@@ -3516,7 +3530,7 @@ async function ensureSettingsSyncedBeforeAppLoad() {
             try {
                 const response = await fetchWithTimeout(`${scriptUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, {
                     method: "GET"
-                }, 4500);
+                }, hadRawLocalSettings ? 6500 : 12000);
                 if (!response.ok) continue;
                 const rawText = await response.text();
                 let parsedJson = null;
@@ -4846,6 +4860,9 @@ async function fetchFromGoogleSheets(options = {}) {
                     generateAccomplishmentReport();
                 }
             }
+            if (!AppState.settings?.categories || AppState.settings.categories.length === 0) {
+                syncSharedCloudSettingsQuietly().catch(() => {});
+            }
             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
             return true;
         }
@@ -5267,6 +5284,32 @@ function filterCategoryDropdown(query) {
         }
     });
 
+    const totalConfiguredCats = CATEGORY_GROUPS.reduce((sum, grp) => sum + (AppState.settings.categoryGroups[grp]?.length || 0), 0);
+    if (totalConfiguredCats === 0) {
+        if (navigator.onLine !== false && !window.__ltoFetchingMissingCats) {
+            window.__ltoFetchingMissingCats = true;
+            syncSharedCloudSettingsQuietly().finally(() => {
+                window.__ltoFetchingMissingCats = false;
+                if (!listEl.classList.contains('hidden')) {
+                    filterCategoryDropdown(document.getElementById('formCategorySearch')?.value || '');
+                }
+            });
+        }
+        const ticketCats = Array.from(new Set(
+            (AppState.tickets || [])
+                .map(t => String(t?.category || '').trim())
+                .filter(c => c && !isTicketNumberOrId(c) && (!q || c.toLowerCase().includes(q)))
+        )).sort((a, b) => a.localeCompare(b));
+        if (ticketCats.length > 0) {
+            html += `<div class="px-2 py-1 text-[10px] font-extrabold uppercase bg-slate-950 text-sky-400 border-b border-slate-800 sticky top-0">Categories (From Loaded Logs)</div>`;
+            html += ticketCats.map(c => `
+                <div data-cat-value="${escapeHtml(c)}" class="cat-dropdown-item px-3 py-1.5 text-xs text-white hover:bg-slate-800 cursor-pointer font-semibold border-b border-slate-800/40">
+                    ${escapeHtml(c)}
+                </div>
+            `).join('');
+        }
+    }
+
     if (!html) {
         listEl.innerHTML = `<div class="p-2 text-xs text-slate-400 italic">No matching category configured in Superadmin Settings.</div>`;
     } else {
@@ -5671,10 +5714,53 @@ function openSettingModal(type, index, groupName = null) {
 
 function closeSettingModal() { document.getElementById('settingItemModal').style.display = 'none'; }
 
+function recordSettingRenameAlias(settingType, oldVal, newVal) {
+    const oldClean = String(oldVal || '').trim();
+    const newClean = String(newVal || '').trim();
+    if (!oldClean || !newClean || oldClean === newClean) return;
+    if (!window.__ltoSettingRenameAliases) {
+        window.__ltoSettingRenameAliases = { categories: {}, platforms: {}, actionsTaken: {}, statuses: {}, ticketTypes: {} };
+    }
+    const bucket = window.__ltoSettingRenameAliases[settingType];
+    if (!bucket) return;
+    const oldLower = oldClean.toLowerCase();
+    // Chain any prior aliases that pointed to oldLower
+    Object.keys(bucket).forEach(k => {
+        if (String(bucket[k] || '').trim().toLowerCase() === oldLower) {
+            bucket[k] = newClean;
+        }
+    });
+    bucket[oldLower] = newClean;
+}
+
+function resolveSettingRenameAlias(settingType, rawVal) {
+    const clean = String(rawVal || '').trim();
+    if (!clean) return clean;
+    const bucket = window.__ltoSettingRenameAliases && window.__ltoSettingRenameAliases[settingType];
+    if (!bucket) return clean;
+    return bucket[clean.toLowerCase()] || clean;
+}
+
+function invalidateReportCacheAndRefresh(refreshPreview = false) {
+    window.__ltoReportSummaryCache = { key: '', ts: 0, buckets: null };
+    populateReportFilterDropdowns();
+    if (document.getElementById('viewReports')?.style.display !== 'none') {
+        generateReport();
+        if (refreshPreview) {
+            const pm = document.getElementById('endorsePreviewModal');
+            if (pm && pm.style.display === 'flex' && pm.dataset.previewSource === 'report') {
+                printReportDocument();
+            }
+        }
+    }
+}
+
 async function propagateCategoryRenameAcrossSystem(oldCategoryName, newCategoryName) {
     const oldClean = String(oldCategoryName || '').trim();
     const newClean = String(newCategoryName || '').trim();
     if (!oldClean || !newClean || oldClean === newClean) return 0;
+
+    recordSettingRenameAlias('categories', oldClean, newClean);
 
     let updatedCount = 0;
     const oldLower = oldClean.toLowerCase();
@@ -5699,14 +5785,7 @@ async function propagateCategoryRenameAcrossSystem(oldCategoryName, newCategoryN
         flushPendingSyncQueue(true);
     }
 
-    const repCatSel = document.getElementById('repFilterCategory');
-    if (repCatSel) {
-        populateReportFilterDropdowns();
-        if (document.getElementById('viewReports')?.style.display !== 'none') {
-            generateReport();
-        }
-    }
-
+    invalidateReportCacheAndRefresh();
     return updatedCount;
 }
 
@@ -5718,10 +5797,13 @@ async function propagateSettingRenameAcrossLogs(settingType, oldValue, newValue)
     const fieldMap = {
         ticketTypes: 'ticketType',
         platforms: 'platform',
-        actionsTaken: 'actionTaken'
+        actionsTaken: 'actionTaken',
+        statuses: 'status'
     };
     const ticketField = fieldMap[settingType];
     if (!ticketField) return 0;
+
+    recordSettingRenameAlias(settingType, oldClean, newClean);
 
     let updatedCount = 0;
     const oldLower = oldClean.toLowerCase();
@@ -5745,6 +5827,8 @@ async function propagateSettingRenameAcrossLogs(settingType, oldValue, newValue)
         }
         flushPendingSyncQueue(true);
     }
+
+    invalidateReportCacheAndRefresh();
     return updatedCount;
 }
 
@@ -5865,10 +5949,10 @@ async function saveSettingItemForm(e) {
         const oldVal = (index !== null && AppState.settings[type]) ? AppState.settings[type][index] : "";
         if (index !== null) AppState.settings[type][index] = val;
         else AppState.settings[type].push(val);
-        if (oldVal && oldVal !== val && (type === 'ticketTypes' || type === 'actionsTaken')) {
+        if (oldVal && oldVal !== val && (type === 'ticketTypes' || type === 'actionsTaken' || type === 'statuses')) {
             const updatedLogsCount = await propagateSettingRenameAcrossLogs(type, oldVal, val);
             if (updatedLogsCount > 0) {
-                const label = type === 'ticketTypes' ? 'Ticket Classification' : 'Action Taken';
+                const label = type === 'ticketTypes' ? 'Ticket Classification' : (type === 'statuses' ? 'Status' : 'Action Taken');
                 showToast(`${label} renamed & updated across ${updatedLogsCount} existing log(s).`);
             }
         }
@@ -5877,14 +5961,7 @@ async function saveSettingItemForm(e) {
     persistLocalSettingsCache();
     renderSettingsTables();
     populateDropdowns();
-    if (document.getElementById('viewReports')?.style.display !== 'none') {
-        populateReportFilterDropdowns();
-        generateReport();
-        const _pm1 = document.getElementById('endorsePreviewModal');
-        if (_pm1 && _pm1.style.display === 'flex' && _pm1.dataset.previewSource === 'report') {
-            printReportDocument();
-        }
-    }
+    invalidateReportCacheAndRefresh(true);
     closeSettingModal();
     setSettingsFeedbackBanner("Syncing updated setting to Google Sheets...", "saving");
     let synced = await saveAllSettingsToCloud(true, { skipUiRefresh: true });
@@ -5916,14 +5993,7 @@ function deleteSettingItem(type, index, groupName = null) {
         persistLocalSettingsCache();
         renderSettingsTables();
         populateDropdowns();
-        if (document.getElementById('viewReports')?.style.display !== 'none') {
-            populateReportFilterDropdowns();
-            generateReport();
-            const _pm2 = document.getElementById('endorsePreviewModal');
-            if (_pm2 && _pm2.style.display === 'flex' && _pm2.dataset.previewSource === 'report') {
-                printReportDocument();
-            }
-        }
+        invalidateReportCacheAndRefresh(true);
         showToast("Item deleted successfully.");
         saveAllSettingsToCloud(true, { skipUiRefresh: true });
     });
@@ -6807,7 +6877,7 @@ function switchMainTab(tabName) {
             if(t === 'template') renderTemplateEditorUI();
             if(t === 'users') renderUsersTable();
             if(t === 'settings') { populateEnhancedSettingsUI(); selectSettingsSection(activeSettingsSection); }
-            if(t === 'reports') { syncSharedCloudSettingsQuietly().then(changed => { if (changed) fetchFromGoogleSheets(); }); loadReportConfigToUI(); populateReportFilterDropdowns(); if (!document.getElementById('repStartDate').value || !document.getElementById('repEndDate').value) { setSystemDateInputValue('repStartDate', '2000-01-01'); setSystemDateInputValue('repEndDate', getTodayISO()); generateReport(); } else generateReport(); }
+            if(t === 'reports') { syncSharedCloudSettingsQuietly().then(changed => { if (changed) { fetchFromGoogleSheets(); invalidateReportCacheAndRefresh(); } }); loadReportConfigToUI(); populateReportFilterDropdowns(); if (!document.getElementById('repStartDate').value || !document.getElementById('repEndDate').value) { setSystemDateInputValue('repStartDate', '2000-01-01'); setSystemDateInputValue('repEndDate', getTodayISO()); generateReport(); } else generateReport(); }
             if(t === 'accomplishment') { initAccomplishmentTab(); }
             if(t === 'workday') { renderCalcCalendar(); renderSavedOffDatesSummary(); }
         } else {
@@ -7756,9 +7826,12 @@ async function generateReport() {
     const pushEnrichedEntry = (rawCat, rawPlat, rawAction, countVal, closedVal) => {
         const cnt = Number(countVal || 0);
         if (cnt <= 0) return;
-        const normCat = normalizeCategoryLabel(rawCat);
+        const aliasedCat = resolveSettingRenameAlias('categories', rawCat);
+        const aliasedPlat = resolveSettingRenameAlias('platforms', rawPlat);
+        const aliasedAction = resolveSettingRenameAlias('actionsTaken', rawAction);
+        const normCat = normalizeCategoryLabel(aliasedCat);
         const catGroup = getGroupFast(normCat);
-        const cleanPlat = String(rawPlat || '').trim();
+        const cleanPlat = String(aliasedPlat || '').trim();
         const candidateUpperPlat = cleanPlat ? cleanPlat.toUpperCase() : "UNSPECIFIED";
         const validatedUpperPlat = (candidateUpperPlat === "UNSPECIFIED" || isValidPortalColumnName(candidateUpperPlat))
             ? candidateUpperPlat
@@ -7775,7 +7848,7 @@ async function generateReport() {
             normCat,
             catGroup,
             upperPlat,
-            actionTaken: String(rawAction || '').trim(),
+            actionTaken: String(aliasedAction || '').trim(),
             count: cnt,
             closedCount: Number(closedVal || 0)
         };
@@ -8907,12 +8980,15 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
 
     const autoMonthly = isAutoMonthlyTabsEnabled();
     const isAddAction = ["addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append"].includes(actionName);
+    const isEditAction = !isAddAction;
     const targetSheet = isAddAction
         ? (autoMonthly ? getMonthlyTabNameFromDate(formattedDate) : getActiveLogsWorksheetName())
-        : (String(t._sheetName || '').trim() || getActiveLogsWorksheetName());
+        : (String(t._sheetName || '').trim() || (autoMonthly ? getMonthlyTabNameFromDate(formattedDate) : '') || getActiveLogsWorksheetName());
 
     return {
         action: actionName,
+        isEditing: isEditAction,
+        origReferralNo: String(t._origReferralNo || (typeof editingTicketOriginalState !== 'undefined' && editingTicketOriginalState ? editingTicketOriginalState.referralNo : '') || '').trim(),
         sheet: targetSheet,
         autoMonthlyTabs: autoMonthly,
         rowIndex: cleanRow,
@@ -9404,6 +9480,8 @@ function saveTicketForm(e) {
     const refNoTrimmed = document.getElementById('formReferralNo').value.trim();
     const newTicket = {
         rowIndex: isEditing && AppState.tickets[idx] ? AppState.tickets[idx].rowIndex : null,
+        _sheetName: isEditing && AppState.tickets[idx] ? (AppState.tickets[idx]._sheetName || '') : undefined,
+        _origReferralNo: isEditing && AppState.tickets[idx] ? (AppState.tickets[idx].referralNo || '') : undefined,
         adminNo: enforcedAdminNo,
         platform: document.getElementById('formPlatform').value.trim(),
         referralNo: refNoTrimmed,
@@ -10829,6 +10907,12 @@ function openViewTicketModal(idx) {
     }
 
     modal.style.display = 'flex';
+    const bodyEl = document.getElementById('viewTicketModalBody');
+    if (bodyEl) bodyEl.scrollTop = 0;
+    ['vtTicketDetails', 'vtResponseDetails', 'vtRemarks'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.scrollTop = 0;
+    });
 }
 
 function closeViewTicketModal() {
@@ -11494,7 +11578,7 @@ function saveEndorseModalDraft(ticketRefNo = "") {
         fontFamily: document.getElementById('endFontFamily')?.value || 'font-arial',
         sigType: document.querySelector('input[name="sigType"]:checked')?.value || 'esign',
         arrangeMode: document.getElementById('endAttachmentArrangeMode')?.value || 'custom',
-        layoutMode: document.getElementById('endAttachmentLayoutMode')?.value || 'page_per_item',
+        layoutMode: document.getElementById('endAttachmentLayoutMode')?.value || 'two_per_page',
         attachments: (endorseAttachments || []).map(att => ({
             id: att.id,
             name: att.name,
@@ -11795,7 +11879,7 @@ function renderEndorseAttachmentsList() {
 function buildEndorsementAttachmentsHtml() {
     if (!Array.isArray(endorseAttachments) || endorseAttachments.length === 0) return '';
 
-    const layoutMode = document.getElementById('endAttachmentLayoutMode')?.value || 'page_per_item';
+    const layoutMode = document.getElementById('endAttachmentLayoutMode')?.value || 'two_per_page';
     const flattenedItems = [];
     endorseAttachments.forEach((att, attIdx) => {
         const pages = Array.isArray(att.pages) && att.pages.length > 0 ? att.pages : (att.dataUrl ? [att.dataUrl] : []);
@@ -11813,14 +11897,14 @@ function buildEndorsementAttachmentsHtml() {
 
     if (layoutMode === 'stacked_same_page') {
         const stackedCards = flattenedItems.map((item) => `
-            <div class="p-1.5 bg-white flex justify-center">
-                <img src="${item.src}" class="max-w-full max-h-[280px] w-auto h-auto object-contain rounded" />
+            <div class="bg-white flex justify-center overflow-hidden" style="width: 88%; margin: 0 auto; break-inside: avoid; page-break-inside: avoid;">
+                <img src="${item.src}" style="width: 100%; max-width: 100%; height: auto; max-height: 300px; object-fit: contain;" class="rounded block" />
             </div>
         `).join('');
 
         return `
             <div class="report-a4-page report-page-break" style="justify-content: flex-start; gap: 12px;">
-                <div class="space-y-3">${stackedCards}</div>
+                <div class="flex flex-col items-center gap-3 w-full">${stackedCards}</div>
             </div>
         `;
     }
@@ -11830,14 +11914,14 @@ function buildEndorsementAttachmentsHtml() {
         for (let i = 0; i < flattenedItems.length; i += 2) {
             const pair = flattenedItems.slice(i, i + 2);
             const pairCards = pair.map((item) => `
-                <div class="p-2 bg-white flex-1 flex items-center justify-center overflow-hidden">
-                    <img src="${item.src}" class="max-w-full max-h-[380px] w-auto h-auto object-contain rounded" />
+                <div class="bg-white flex items-center justify-center overflow-hidden" style="width: 88%; margin: 0 auto; break-inside: avoid; page-break-inside: avoid;">
+                    <img src="${item.src}" style="width: 100%; max-width: 100%; height: auto; max-height: 460px; object-fit: contain;" class="rounded block" />
                 </div>
             `).join('');
 
             pagesHtml += `
-                <div class="report-a4-page report-page-break" style="gap: 14px;">
-                    <div class="flex-1 flex flex-col gap-3">${pairCards}</div>
+                <div class="report-a4-page report-page-break" style="justify-content: flex-start; gap: 16px;">
+                    <div class="flex flex-col items-center justify-start gap-4 w-full">${pairCards}</div>
                 </div>
             `;
         }
@@ -11963,7 +12047,7 @@ function openEndorseModal(idx) {
         const sigRadio = document.querySelector(`input[name="sigType"][value="${savedDraft.sigType || 'esign'}"]`);
         if (sigRadio) sigRadio.checked = true;
         if (document.getElementById('endAttachmentArrangeMode')) document.getElementById('endAttachmentArrangeMode').value = savedDraft.arrangeMode || 'custom';
-        if (document.getElementById('endAttachmentLayoutMode')) document.getElementById('endAttachmentLayoutMode').value = savedDraft.layoutMode || 'page_per_item';
+        if (document.getElementById('endAttachmentLayoutMode')) document.getElementById('endAttachmentLayoutMode').value = savedDraft.layoutMode || 'two_per_page';
         endorseAttachments = Array.isArray(savedDraft.attachments) ? savedDraft.attachments : [];
     } else {
         let defaultIdx = 0;
@@ -11985,7 +12069,7 @@ function openEndorseModal(idx) {
         const defaultSigRadio = document.querySelector('input[name="sigType"][value="esign"]');
         if (defaultSigRadio) defaultSigRadio.checked = true;
         if (document.getElementById('endAttachmentArrangeMode')) document.getElementById('endAttachmentArrangeMode').value = 'custom';
-        if (document.getElementById('endAttachmentLayoutMode')) document.getElementById('endAttachmentLayoutMode').value = 'page_per_item';
+        if (document.getElementById('endAttachmentLayoutMode')) document.getElementById('endAttachmentLayoutMode').value = 'two_per_page';
         endorseAttachments = [];
     }
 
