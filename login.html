@@ -186,7 +186,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         for (const baseUrl of candidateUrls) {
             for (const act of getActions) {
                 try {
-                    const resp = await fetchWithTimeoutLogin(`${baseUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, { method: 'GET' }, 7000);
+                    const resp = await fetchWithTimeoutLogin(`${baseUrl}?action=${encodeURIComponent(act)}&sheet=Settings&t=${Date.now()}`, { method: 'GET' }, 12000);
                     if (!resp.ok) continue;
                     const txt = await resp.text();
                     let parsed = null;
@@ -425,7 +425,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(prefetchedSettingsPromise);
-    window.location.href = 'index.html?v=20261211v120';
+    window.location.href = 'index.html?v=20261211v127';
 });
 </script>
 <script>
@@ -454,7 +454,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261211v120';
+    var CURRENT_LOGIN_BUILD = '20261211v127';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
