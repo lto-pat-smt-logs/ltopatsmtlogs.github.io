@@ -67,7 +67,7 @@ function getYearlySpreadsheetMap_() {
       });
       return out;
     }
-    const settingsObj = getJsonStoreHandler("Settings", {});
+    const settingsObj = getSettingsHandler("Settings");
     const ym = (settingsObj && settingsObj.integrations && settingsObj.integrations.yearlySpreadsheets) || {};
     const cleanSettingsMap = {};
     Object.keys(ym).forEach(y => {
@@ -169,7 +169,7 @@ function doGet(e) {
       return jsonResponse(searchLogsHandler(params.q || "", params.limit || 100));
     }
     if (["getSettings", "loadSettings", "readSettings", "fetchSettings"].includes(action)) {
-      return jsonResponse(getJsonStoreHandler(sheetName || "Settings", {}));
+      return jsonResponse(getSettingsHandler(sheetName || "Settings"));
     }
     if (action === "getUsers") {
       return jsonResponse(getUsersHandler(sheetName || "Users"));
@@ -192,10 +192,17 @@ function doPost(e) {
     const action = String(body.action || "").trim();
     const sheetName = String(body.sheet || "2027").trim();
 
-    if (action === "batchAddLogs") {
-      return jsonResponse(batchAddLogsHandler(sheetName, body.items || [], !!body.autoMonthlyTabs));
-    }
-    if (["addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append"].includes(action)) {
+    if (action === "batchAddLogs" || ["addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append"].includes(action)) {
+      const reqRole = String(body.requesterRole || "").trim().toLowerCase();
+      if (reqRole !== "superadmin") {
+        const curSettings = getSettingsHandler("Settings");
+        if (curSettings && (curSettings.pauseLogsLogging === true || String(curSettings.pauseLogsLogging).toLowerCase() === "true")) {
+          return jsonResponse({ success: false, paused: true, error: "Logging is temporarily paused by Super Admin." });
+        }
+      }
+      if (action === "batchAddLogs") {
+        return jsonResponse(batchAddLogsHandler(sheetName, body.items || [], !!body.autoMonthlyTabs));
+      }
       return jsonResponse(addLogHandler(sheetName, body, !!body.autoMonthlyTabs));
     }
     if (["updateLog", "updateTicket", "update", "editLog", "edit", "saveLog", "save"].includes(action)) {
@@ -207,7 +214,7 @@ function doPost(e) {
     if (["saveSettings", "updateSettings", "setSettings", "saveConfig", "writeSettings"].includes(action)) {
       const settingsObj = body.settings || (body.settingsJson ? JSON.parse(body.settingsJson) : body);
       try { CacheService.getScriptCache().remove("YEARLY_SS_MAP_V1"); } catch (e) {}
-      return jsonResponse(saveJsonStoreHandler(sheetName || "Settings", settingsObj));
+      return jsonResponse(saveSettingsHandler(sheetName || "Settings", settingsObj, true));
     }
     if (action === "saveUsers") {
       return jsonResponse(saveUsersHandler(sheetName || "Users", body.users || body.data || [], true));
@@ -852,7 +859,7 @@ function batchAddLogsSingleSheet_(sheetName, list) {
   }
 
   // Tail-only scan (last 1,500 rows) keeps writes <1s even with 50,000+ rows
-  const TAIL_WINDOW = 1500;
+  const TAIL_WINDOW = 2500;
   const startScanRow = lastRow > TAIL_WINDOW + 1 ? (lastRow - TAIL_WINDOW + 1) : 2;
   const tailRows = (lastRow >= 2) ? sheet.getRange(startScanRow, 1, lastRow - startScanRow + 1, numCols).getValues() : [];
 
@@ -972,12 +979,35 @@ function updateLogHandler(sheetName, body) {
     ensureLogsHeadersAligned(sheet, row1);
   }
 
-  if (isNaN(targetRow) || targetRow < 2 || targetRow > lastRow) {
-    if (lastRow >= 2 && t.referralNo) {
+  const origRefNorm = normalizeField(body.origReferralNo || "", false);
+  const newRefNorm = normalizeField(t.referralNo, false);
+  const isExplicitEdit = (body.isEditing === true || String(body.isEditing || "").toLowerCase() === "true" || ["updateLog", "updateTicket", "update", "editLog", "edit"].indexOf(String(body.action || "")) !== -1);
+
+  // If targetRow is given, verify it matches origReferralNo (or t.referralNo) when rows may have shifted
+  if (!isNaN(targetRow) && targetRow >= 2 && targetRow <= lastRow && (origRefNorm || newRefNorm)) {
+    const rowRefVal = normalizeField(sheet.getRange(targetRow, 4).getValue(), false);
+    const expectedRef = origRefNorm || newRefNorm;
+    if (rowRefVal !== expectedRef && lastRow >= 2) {
       const refCol = sheet.getRange(2, 4, lastRow - 1, 1).getValues();
-      const targetRef = normalizeField(t.referralNo, false);
+      let foundRow = -1;
       for (let i = 0; i < refCol.length; i++) {
-        if (normalizeField(refCol[i][0], false) === targetRef) {
+        const curRef = normalizeField(refCol[i][0], false);
+        if (curRef === expectedRef || (newRefNorm && curRef === newRefNorm)) {
+          foundRow = i + 2;
+          break;
+        }
+      }
+      if (foundRow >= 2) targetRow = foundRow;
+    }
+  }
+
+  if (isNaN(targetRow) || targetRow < 2 || targetRow > lastRow) {
+    if (lastRow >= 2 && (origRefNorm || newRefNorm)) {
+      const refCol = sheet.getRange(2, 4, lastRow - 1, 1).getValues();
+      const searchRef = origRefNorm || newRefNorm;
+      for (let i = 0; i < refCol.length; i++) {
+        const curRef = normalizeField(refCol[i][0], false);
+        if (curRef === searchRef || (newRefNorm && curRef === newRefNorm)) {
           targetRow = i + 2;
           break;
         }
@@ -986,6 +1016,9 @@ function updateLogHandler(sheetName, body) {
   }
 
   if (isNaN(targetRow) || targetRow < 2 || targetRow > lastRow) {
+    if (isExplicitEdit) {
+      return { success: false, error: "Original ticket row not found on sheet '" + sheetName + "'. No duplicate was created." };
+    }
     return addLogHandler(sheetName, body);
   }
 
@@ -1116,6 +1149,237 @@ function saveJsonStoreHandler(sheetName, payload) {
   sheet.getRange(1, 1, 1, 1).setValue("JSON_DATA");
   sheet.getRange(2, 1, chunks.length, 1).setValues(chunks);
   return { success: true };
+}
+
+const SETTINGS_TABLE_HEADERS = ["key", "value", "updatedAt"];
+
+function parseSettingCellValue_(rawVal) {
+  if (rawVal === true || rawVal === false) return rawVal;
+  if (typeof rawVal === "number") return rawVal;
+  const s = (rawVal === null || rawVal === undefined) ? "" : String(rawVal);
+  const trimmed = s.trim();
+  if (!trimmed) return "";
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try { return JSON.parse(trimmed); } catch (e) {}
+  }
+  if (/^-?\d+(\.\d+)?$/.test(trimmed) && trimmed.length <= 15) {
+    const n = Number(trimmed);
+    if (!isNaN(n)) return n;
+  }
+  return s;
+}
+
+
+function recoverPartialSettingsJson_(rawStr) {
+  if (!rawStr || typeof rawStr !== "string") return null;
+  const out = {};
+  const keys = [
+    "enableResponderClipboard", "enableFollowupsTab", "pauseLogsLogging",
+    "categoryGroups", "categories", "ticketTypes", "actionsTaken", "statuses",
+    "platforms", "customFields", "reportColumns", "preferences", "notifications",
+    "security", "integrations", "userPortalSchedules", "_settingsUpdatedAt", "_latestBuildVersion"
+  ];
+  let foundAny = false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const token = '"' + k + '":';
+    const idx = rawStr.indexOf(token);
+    if (idx === -1) continue;
+    let pos = idx + token.length;
+    while (pos < rawStr.length && /\s/.test(rawStr.charAt(pos))) pos++;
+    const ch = rawStr.charAt(pos);
+    if (ch === "{" || ch === "[") {
+      const openCh = ch;
+      const closeCh = (ch === "{") ? "}" : "]";
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      let endPos = -1;
+      for (let p = pos; p < rawStr.length; p++) {
+        const c = rawStr.charAt(p);
+        if (esc) { esc = false; continue; }
+        if (c === "\\") { esc = true; continue; }
+        if (c === '"') { inStr = !inStr; continue; }
+        if (inStr) continue;
+        if (c === openCh) depth++;
+        else if (c === closeCh) {
+          depth--;
+          if (depth === 0) { endPos = p + 1; break; }
+        }
+      }
+      if (endPos > pos) {
+        try {
+          out[k] = JSON.parse(rawStr.slice(pos, endPos));
+          foundAny = true;
+        } catch (e) {}
+      }
+    } else if (ch === '"') {
+      let esc = false;
+      let endPos = -1;
+      for (let p = pos + 1; p < rawStr.length; p++) {
+        const c = rawStr.charAt(p);
+        if (esc) { esc = false; continue; }
+        if (c === "\\") { esc = true; continue; }
+        if (c === '"') { endPos = p + 1; break; }
+      }
+      if (endPos > pos) {
+        try {
+          out[k] = JSON.parse(rawStr.slice(pos, endPos));
+          foundAny = true;
+        } catch (e) {}
+      }
+    } else {
+      const m = rawStr.slice(pos).match(/^(true|false|null|-?\d+(?:\.\d+)?)/);
+      if (m) {
+        try {
+          out[k] = JSON.parse(m[1]);
+          foundAny = true;
+        } catch (e) {}
+      }
+    }
+  }
+  return foundAny ? out : null;
+}
+
+function getSettingsHandler(sheetName) {
+  const name = sheetName || "Settings";
+  const sheet = getOrCreateSheet(name, SETTINGS_TABLE_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 1) return {};
+
+  const lastCol = Math.max(1, sheet.getLastColumn());
+  const data = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  const a1 = String(data[0][0] || "").trim().toUpperCase();
+  const a2 = (lastRow >= 2) ? String(data[1][0] || "").trim() : "";
+
+  // Auto-migrate legacy JSON_DATA blob into structured key | value | updatedAt table
+  if (a1 === "JSON_DATA" || a2.startsWith("{")) {
+    let legacyObj = null;
+    if (lastRow >= 2) {
+      const joined = data.slice(1).map(r => String(r[0] || "")).join("").trim();
+      if (joined && joined.startsWith("{")) {
+        try { legacyObj = JSON.parse(joined); } catch (e) {}
+      }
+    }
+    if (!legacyObj && a1.startsWith("{")) {
+      try { legacyObj = JSON.parse(String(data[0][0] || "").trim()); } catch (e) {}
+    }
+    if (!legacyObj && lastRow >= 2) {
+      const joined = data.slice(1).map(r => String(r[0] || "")).join("").trim();
+      if (joined && joined.startsWith("{")) {
+        legacyObj = recoverPartialSettingsJson_(joined);
+      }
+    }
+    if (legacyObj && typeof legacyObj === "object" && !Array.isArray(legacyObj)) {
+      try { saveSettingsHandler(name, legacyObj, false); } catch (e) {}
+      return legacyObj;
+    }
+    return {};
+  }
+
+  if (lastRow < 2) return {};
+  const headers = data[0].map(h => String(h || "").trim().toLowerCase());
+  const keyCol = Math.max(0, headers.indexOf("key"));
+  const valCol = headers.indexOf("value") >= 0 ? headers.indexOf("value") : 1;
+
+  const out = {};
+  const chunkBuckets = {};
+  for (let r = 1; r < data.length; r++) {
+    const rawKey = String(data[r][keyCol] || "").trim();
+    if (!rawKey) continue;
+    const rawVal = data[r][valCol];
+    const partMatch = rawKey.match(/^(.+)__part(\d+)$/);
+    if (partMatch) {
+      const baseKey = partMatch[1];
+      const partIdx = parseInt(partMatch[2], 10);
+      if (!chunkBuckets[baseKey]) chunkBuckets[baseKey] = [];
+      chunkBuckets[baseKey].push({ idx: partIdx, val: (rawVal === null || rawVal === undefined) ? "" : String(rawVal) });
+    } else {
+      out[rawKey] = parseSettingCellValue_(rawVal);
+    }
+  }
+
+  Object.keys(chunkBuckets).forEach(baseKey => {
+    chunkBuckets[baseKey].sort((a, b) => a.idx - b.idx);
+    const joined = chunkBuckets[baseKey].map(p => p.val).join("");
+    out[baseKey] = parseSettingCellValue_(joined);
+  });
+
+  return out;
+}
+
+function saveSettingsHandler(sheetName, payload, callerHoldsLock) {
+  const name = sheetName || "Settings";
+  const obj = (payload && typeof payload === "object" && !Array.isArray(payload)) ? payload : {};
+  const lock = callerHoldsLock ? null : LockService.getScriptLock();
+  const gotLock = lock ? lock.tryLock(5000) : false;
+  try {
+    const sheet = getOrCreateSheet(name, SETTINGS_TABLE_HEADERS);
+    const numCols = SETTINGS_TABLE_HEADERS.length;
+    const oldLastRow = sheet.getLastRow();
+    const oldLastCol = Math.max(1, sheet.getLastColumn());
+
+    let headersMatch = false;
+    if (oldLastRow >= 1 && oldLastCol >= numCols) {
+      const curHdr = sheet.getRange(1, 1, 1, numCols).getValues()[0].map(h => String(h || "").trim());
+      headersMatch = SETTINGS_TABLE_HEADERS.every((h, idx) => curHdr[idx] === h);
+    }
+    if (!headersMatch) {
+      sheet.clearContents();
+      sheet.getRange(1, 1, 1, numCols).setValues([SETTINGS_TABLE_HEADERS]);
+      sheet.getRange(1, 1, 1, numCols).setFontWeight("bold");
+      try { sheet.setFrozenRows(1); } catch (e) {}
+    } else if (oldLastCol > numCols) {
+      sheet.getRange(1, numCols + 1, Math.max(1, oldLastRow), oldLastCol - numCols).clearContent();
+    }
+
+    const nowIso = Utilities.formatDate(new Date(), SHEET_TZ, "yyyy-MM-dd HH:mm:ss");
+    const CHUNK_SIZE = 45000;
+    const rows = [];
+    const keys = Object.keys(obj);
+    for (let i = 0; i < keys.length; i++) {
+      const k = String(keys[i] || "").trim();
+      if (!k) continue;
+      const v = obj[k];
+      if (v === undefined) continue;
+      let cellVal;
+      if (typeof v === "boolean" || typeof v === "number") {
+        cellVal = v;
+      } else if (typeof v === "string") {
+        cellVal = v;
+      } else {
+        cellVal = JSON.stringify(v);
+      }
+
+      if (typeof cellVal === "string" && cellVal.length > CHUNK_SIZE) {
+        let part = 1;
+        for (let pos = 0; pos < cellVal.length; pos += CHUNK_SIZE) {
+          rows.push([k + "__part" + part, cellVal.slice(pos, pos + CHUNK_SIZE), nowIso]);
+          part++;
+        }
+      } else {
+        rows.push([k, cellVal, nowIso]);
+      }
+    }
+
+    if (rows.length > 0) {
+      sheet.getRange(2, 1, rows.length, numCols).setNumberFormat("@");
+      // Preserve boolean/number types where appropriate after setting text format on key/updatedAt
+      sheet.getRange(2, 1, rows.length, numCols).setValues(rows);
+      if (oldLastRow > rows.length + 1) {
+        sheet.getRange(rows.length + 2, 1, oldLastRow - (rows.length + 1), numCols).clearContent();
+      }
+    } else if (oldLastRow > 1) {
+      sheet.getRange(2, 1, oldLastRow - 1, numCols).clearContent();
+    }
+    return { success: true };
+  } finally {
+    if (gotLock && lock) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
 }
 
 const USER_TABLE_HEADERS = [
