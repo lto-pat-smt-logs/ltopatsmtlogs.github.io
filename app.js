@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261211v116";
+const APP_BUILD_VERSION = "20261211v117";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3994,17 +3994,49 @@ function getActivePreservedGlobalRows() {
     return AppState.tickets.filter(t => t && t._fromGlobalSearch);
 }
 
+function getTicketIdentityKeys(t) {
+    if (!t || typeof t !== 'object') return [];
+    const keys = [];
+    if (typeof buildTicketExactSignature === 'function') {
+        const sig = buildTicketExactSignature(t);
+        if (sig.replace(/\|/g, '')) keys.push('SIG:' + sig);
+    }
+    const ref = String(t.referralNo || '').trim().toLowerCase();
+    const dt = formatCleanDate(t.dateReceived);
+    const comp = String(t.complainantName || '').trim().toLowerCase();
+    const adm = String(t.adminNo || '').trim().toLowerCase();
+    if (ref && dt) {
+        keys.push(`RDC:${ref}|${dt}|${comp}|${adm}`);
+    }
+    if (t._sheetName && t.rowIndex) {
+        keys.push(`ROW:${String(t._sheetName).trim()}|${Number(t.rowIndex)}`);
+    }
+    return keys;
+}
+
+function dedupeTicketList(list) {
+    const out = [];
+    const seen = new Set();
+    (Array.isArray(list) ? list : []).forEach(t => {
+        if (!t) return;
+        const keys = getTicketIdentityKeys(t);
+        if (keys.some(k => seen.has(k))) return;
+        keys.forEach(k => seen.add(k));
+        out.push(t);
+    });
+    return out;
+}
+
 function mergePreservedGlobalRows(nextList, preservedRows) {
-    const out = Array.isArray(nextList) ? [...nextList] : [];
+    const out = dedupeTicketList(nextList);
     if (!preservedRows || !preservedRows.length) return out;
-    const baseKeys = new Set(out.map(t =>
-        `${String(t.referralNo || '').trim().toLowerCase()}|${formatCleanDate(t.dateReceived)}|${String(t._sheetName || '')}`
-    ));
+    const baseKeys = new Set();
+    out.forEach(t => getTicketIdentityKeys(t).forEach(k => baseKeys.add(k)));
     preservedRows.forEach(gr => {
-        const k = `${String(gr.referralNo || '').trim().toLowerCase()}|${formatCleanDate(gr.dateReceived)}|${String(gr._sheetName || '')}`;
-        if (!baseKeys.has(k)) {
+        const gKeys = getTicketIdentityKeys(gr);
+        if (!gKeys.some(k => baseKeys.has(k))) {
             out.push(gr);
-            baseKeys.add(k);
+            gKeys.forEach(k => baseKeys.add(k));
         }
     });
     return out;
@@ -4052,16 +4084,15 @@ function debouncedRenderTable() {
 
 function applyGlobalSearchResultsToTickets(results, truncated) {
     stripGlobalSearchResultsFromTickets();
-    const existingKeys = new Set(AppState.tickets.map(t =>
-        `${String(t.referralNo || '').trim().toLowerCase()}|${formatCleanDate(t.dateReceived)}|${String(t._sheetName || '')}`
-    ));
+    const existingKeys = new Set();
+    AppState.tickets.forEach(t => getTicketIdentityKeys(t).forEach(k => existingKeys.add(k)));
     results.forEach((raw, idx) => {
         const norm = normalizeTicketObject(raw, idx);
-        const k = `${String(norm.referralNo || '').trim().toLowerCase()}|${formatCleanDate(norm.dateReceived)}|${String(norm._sheetName || '')}`;
-        if (!existingKeys.has(k)) {
+        const gKeys = getTicketIdentityKeys(norm);
+        if (!gKeys.some(k => existingKeys.has(k))) {
             norm._fromGlobalSearch = true;
             AppState.tickets.push(norm);
-            existingKeys.add(k);
+            gKeys.forEach(k => existingKeys.add(k));
         }
     });
     setGlobalSearchBadge(`🌐 All Tabs (${results.length}${truncated ? '+' : ''})`, true);
@@ -4838,19 +4869,7 @@ async function fetchFromGoogleSheets(options = {}) {
             const preservedGlobalRows = (activeSearchQ.length >= 2 && Array.isArray(AppState.tickets))
                 ? AppState.tickets.filter(t => t && t._fromGlobalSearch)
                 : [];
-            AppState.tickets = mergeQueuedTicketsIntoList(rawCloudTickets);
-            if (preservedGlobalRows.length > 0) {
-                const baseKeys = new Set(AppState.tickets.map(t =>
-                    `${String(t.referralNo || '').trim().toLowerCase()}|${formatCleanDate(t.dateReceived)}|${String(t._sheetName || '')}`
-                ));
-                preservedGlobalRows.forEach(gr => {
-                    const k = `${String(gr.referralNo || '').trim().toLowerCase()}|${formatCleanDate(gr.dateReceived)}|${String(gr._sheetName || '')}`;
-                    if (!baseKeys.has(k)) {
-                        AppState.tickets.push(gr);
-                        baseKeys.add(k);
-                    }
-                });
-            }
+            AppState.tickets = mergePreservedGlobalRows(mergeQueuedTicketsIntoList(rawCloudTickets), preservedGlobalRows);
             saveStorage();
             if (!options.skipRender) {
                 renderTable();
