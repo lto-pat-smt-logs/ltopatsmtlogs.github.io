@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261211v117" />
+<link rel="stylesheet" href="style.css?v=20261211v120" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -171,6 +171,9 @@
             <button id="btnSyncNow" type="button" onclick="fetchAllCloudData()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
                 <span>🔄</span> <span>Sync Now</span>
             </button>
+            <button id="btnTogglePauseLogs" type="button" onclick="togglePauseLogsState()" style="display: none;" title="Temporarily pause or resume ticket logging for all admin accounts" class="px-3 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white border border-amber-400/60 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer">
+                <span id="btnTogglePauseLogsIcon">⏸️</span> <span id="btnTogglePauseLogsText">Pause Logs</span>
+            </button>
             <button id="btnForceRefreshAll" type="button" onclick="executeSuperAdminForceRefreshAll()" style="display: none;" title="Force Refresh All Online Accounts: Reload every online user's browser to sync new features &amp; categories" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/60 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer">
                 <span>📡</span> <span>Force Refresh All</span>
             </button>
@@ -259,6 +262,16 @@
 
     <!-- VIEW: LOGS -->
     <section id="viewLogs" class="flex-1 min-h-0 flex flex-col gap-2.5" style="display: flex;">
+        <div id="logsPausedBanner" class="hidden rounded-xl border border-rose-500/70 bg-rose-950/85 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-100 shadow-lg">
+            <div class="flex items-center gap-2.5">
+                <span class="text-base">⏸️</span>
+                <div>
+                    <span class="font-extrabold uppercase tracking-wide text-rose-300">Logging Paused:</span>
+                    <span class="text-rose-100">Adding new ticket logs is temporarily paused by Super Admin until resumed.</span>
+                </div>
+            </div>
+            <button id="btnResumeLogsFromBanner" type="button" onclick="togglePauseLogsState()" style="display: none;" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow cursor-pointer shrink-0">▶️ Resume Logs</button>
+        </div>
         <div class="flex items-stretch gap-2">
             <div id="kpiStatsGrid" class="flex-1 grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div class="glass-panel rounded-xl p-3.5">
@@ -286,7 +299,7 @@
 
         <div class="glass-panel rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
-                <button type="button" onclick="openAddModal()" class="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-extrabold shadow transition flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer">
+                <button id="btnNewLog" type="button" onclick="openAddModal()" class="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-extrabold shadow transition flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer">
                     <span>+</span> <span>New Log</span>
                 </button>
 
@@ -2002,7 +2015,7 @@
 
 <div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
 
-<script src="app.js?v=20261211v117"></script>
+<script src="app.js?v=20261211v120"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">

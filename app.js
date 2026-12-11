@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261211v117";
+const APP_BUILD_VERSION = "20261211v120";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -166,6 +166,7 @@ let AppState = {
     settings: {
         enableResponderClipboard: true,
         enableFollowupsTab: true,
+        pauseLogsLogging: false,
         categoryGroups: {
             "Licenses and Permits": [],
             "Vehicle Registration": [],
@@ -456,6 +457,7 @@ function getDefaultSettingsObject() {
     return {
         enableResponderClipboard: true,
         enableFollowupsTab: true,
+        pauseLogsLogging: false,
         categoryGroups: {
             "Licenses and Permits": [],
             "Vehicle Registration": [],
@@ -757,6 +759,7 @@ function populateEnhancedSettingsUI() {
     settingsSnapshotBeforeEdit = JSON.stringify({
         enableResponderClipboard: s.enableResponderClipboard !== false,
         enableFollowupsTab: s.enableFollowupsTab !== false,
+        pauseLogsLogging: !!s.pauseLogsLogging,
         preferences: pref,
         notifications: notif,
         security: sec,
@@ -999,6 +1002,7 @@ async function saveEnhancedSettingsForm() {
     settingsSnapshotBeforeEdit = JSON.stringify({
         enableResponderClipboard: AppState.settings.enableResponderClipboard,
         enableFollowupsTab: AppState.settings.enableFollowupsTab !== false,
+        pauseLogsLogging: !!AppState.settings.pauseLogsLogging,
         preferences: AppState.settings.preferences,
         notifications: AppState.settings.notifications,
         security: AppState.settings.security,
@@ -1019,6 +1023,7 @@ function resetEnhancedSettingsToDefault() {
             const defs = getDefaultSettingsObject();
             AppState.settings.enableResponderClipboard = defs.enableResponderClipboard;
             AppState.settings.enableFollowupsTab = defs.enableFollowupsTab;
+    AppState.settings.pauseLogsLogging = false;
             AppState.settings.preferences = { ...defs.preferences };
             AppState.settings.notifications = { ...defs.notifications };
             AppState.settings.security = { ...defs.security };
@@ -2460,12 +2465,16 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
     const enableFollowups = inc.enableFollowupsTab !== undefined
         ? !!inc.enableFollowupsTab
         : (base.enableFollowupsTab !== undefined ? !!base.enableFollowupsTab : true);
+    const pauseLogsFlag = inc.pauseLogsLogging !== undefined
+        ? (inc.pauseLogsLogging === true || String(inc.pauseLogsLogging).toLowerCase() === 'true')
+        : !!base.pauseLogsLogging;
 
     const out = {
         ...base,
         ...inc,
         enableResponderClipboard: enableClipboard,
         enableFollowupsTab: enableFollowups,
+        pauseLogsLogging: pauseLogsFlag,
         categoryGroups: mergedGroups,
         platforms: mergedPlatforms,
         ticketTypes: mergedTicketTypes,
@@ -2665,6 +2674,7 @@ function showToast(msg) {
 let cloudSyncBannerTimer = null;
 let isManualCloudSyncing = false;
 let activeCloudWriteCount = 0;
+let ticketCloudWriteChain = Promise.resolve();
 let lastCloudWriteAt = 0;
 
 function hideCloudSyncSuccessBanner() {
@@ -2812,6 +2822,35 @@ function canUserAccessSettings() { return isSuperAdmin() || (currentUser && curr
 function canUserEditWorkdayOffDates() { return isSuperAdmin() || isAdminTL(); }
 function isResponderClipboardEnabled() { return AppState.settings?.enableResponderClipboard !== false; }
 function isFollowupsTabEnabled() { return (AppState.settings?.enableFollowupsTab !== false) && (isSuperAdmin() || !currentUser || currentUser.canFollowups !== false); }
+function isLogsPausedGlobally() { return AppState.settings?.pauseLogsLogging === true; }
+function isLogsPausedForCurrentUser() { return isLogsPausedGlobally() && !isSuperAdmin(); }
+
+async function togglePauseLogsState() {
+    if (!isSuperAdmin()) {
+        showSystemAlert("Access Restricted", "Only Super Admin can pause or resume logging.", "🔒");
+        return;
+    }
+    const btn = document.getElementById('btnTogglePauseLogs');
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+
+    const nextPaused = !isLogsPausedGlobally();
+    AppState.settings.pauseLogsLogging = nextPaused;
+    AppState.settings._settingsUpdatedAt = Date.now();
+    persistLocalSettingsCache();
+    updateUIPrivileges();
+
+    try {
+        const ok = await saveAllSettingsToCloud(true);
+        if (ok) {
+            showToast(nextPaused ? "⏸️ Ticket logging PAUSED for all admin accounts." : "▶️ Ticket logging RESUMED for all admin accounts.");
+        } else {
+            showToast("⚠️ Cloud sync failed for Pause Logs (" + (lastSettingsSyncError || "Check Web App /exec URL") + ").", "error");
+        }
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
 
 function updateUIPrivileges() {
     const btnReports = document.getElementById('tabBtnReports');
@@ -2898,6 +2937,37 @@ function updateUIPrivileges() {
     if (btnSettings) btnSettings.style.display = hasSettingsAccess ? 'flex' : 'none';
     const btnForceRefreshAll = document.getElementById('btnForceRefreshAll');
     if (btnForceRefreshAll) btnForceRefreshAll.style.display = isSuperAdmin() ? 'inline-flex' : 'none';
+    const pausedGlobally = isLogsPausedGlobally();
+    const btnPauseLogs = document.getElementById('btnTogglePauseLogs');
+    if (btnPauseLogs) {
+        btnPauseLogs.style.display = isSuperAdmin() ? 'inline-flex' : 'none';
+        const pIcon = document.getElementById('btnTogglePauseLogsIcon');
+        const pText = document.getElementById('btnTogglePauseLogsText');
+        if (pausedGlobally) {
+            if (pIcon) pIcon.textContent = '▶️';
+            if (pText) pText.textContent = 'Resume Logs';
+            btnPauseLogs.className = 'px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/60 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer animate-pulse';
+        } else {
+            if (pIcon) pIcon.textContent = '⏸️';
+            if (pText) pText.textContent = 'Pause Logs';
+            btnPauseLogs.className = 'px-3 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white border border-amber-400/60 text-xs font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer';
+        }
+    }
+    const pausedBanner = document.getElementById('logsPausedBanner');
+    if (pausedBanner) {
+        pausedBanner.classList.toggle('hidden', !pausedGlobally);
+    }
+    const resumeBannerBtn = document.getElementById('btnResumeLogsFromBanner');
+    if (resumeBannerBtn) {
+        resumeBannerBtn.style.display = (pausedGlobally && isSuperAdmin()) ? 'inline-flex' : 'none';
+    }
+    const btnNewLog = document.getElementById('btnNewLog');
+    if (btnNewLog) {
+        const blocked = isLogsPausedForCurrentUser();
+        btnNewLog.classList.toggle('opacity-50', blocked);
+        btnNewLog.classList.toggle('cursor-not-allowed', blocked);
+        btnNewLog.title = blocked ? 'Logging is temporarily paused by Super Admin' : 'Add New Ticket Log';
+    }
 }
 
 async function toggleGlobalResponderClipboard(enabled) {
@@ -4335,7 +4405,10 @@ async function saveMyAccountForm(e) {
 
 function getActiveSettingsAppsScriptUrl() {
     const customUrl = String(AppState.settings?.integrations?.appsScriptUrl || "").trim();
-    return (customUrl && /^https?:\/\//i.test(customUrl)) ? customUrl : APPS_SCRIPT_URL;
+    if (customUrl && /^https?:\/\//i.test(customUrl) && !/\/macros\/library\//i.test(customUrl) && /\/exec(\?|$)/i.test(customUrl)) {
+        return customUrl;
+    }
+    return APPS_SCRIPT_URL;
 }
 
 const ACTIVE_LOGS_SHEET_OVERRIDE_KEY = "lto_active_logs_sheet_v1";
@@ -4565,6 +4638,7 @@ function computeSettingsSyncSignature(s) {
             statuses: Array.isArray(s.statuses) ? s.statuses : [],
             enableResponderClipboard: s.enableResponderClipboard !== false,
             enableFollowupsTab: s.enableFollowupsTab !== false,
+        pauseLogsLogging: !!s.pauseLogsLogging,
             logsWorksheetName: String(s.integrations?.logsWorksheetName || "").trim(),
             yearlySpreadsheets: s.integrations?.yearlySpreadsheets || {},
             systemName: String(s.preferences?.systemName || "").trim()
@@ -4692,6 +4766,7 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
         statuses: settingsPayload.statuses,
         enableResponderClipboard: !!settingsPayload.enableResponderClipboard,
         enableFollowupsTab: settingsPayload.enableFollowupsTab !== false,
+        pauseLogsLogging: !!settingsPayload.pauseLogsLogging,
         endorsementForm: settingsPayload.endorsementForm,
         reportColumns: settingsPayload.reportColumns,
         reportConfig: settingsPayload.reportConfig,
@@ -9008,6 +9083,7 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
 
     return {
         action: actionName,
+        requesterRole: (typeof currentUser !== 'undefined' && currentUser && currentUser.role) ? currentUser.role : '',
         isEditing: isEditAction,
         origReferralNo: String(t._origReferralNo || (typeof editingTicketOriginalState !== 'undefined' && editingTicketOriginalState ? editingTicketOriginalState.referralNo : '') || '').trim(),
         sheet: targetSheet,
@@ -9090,6 +9166,10 @@ async function sendTicketPayloadToAppsScript(actionName, targetRowIdx, t, maxRet
 }
 
 function openAddModal() {
+    if (isLogsPausedForCurrentUser()) {
+        showSystemAlert("Logging Paused", "Adding new ticket logs is temporarily paused by the Super Admin. Please wait until logging is resumed.", "⏸️");
+        return;
+    }
     populateDropdowns();
     document.getElementById('editTicketIndex').value = '';
     editingTicketOriginalState = null;
@@ -9469,6 +9549,10 @@ function saveTicketForm(e) {
 
     const editIdxStr = document.getElementById('editTicketIndex').value;
     const isEditing = editIdxStr !== '';
+    if (!isEditing && isLogsPausedForCurrentUser()) {
+        showSystemAlert("Logging Paused", "Adding new ticket logs is temporarily paused by the Super Admin. Please wait until logging is resumed.", "⏸️");
+        return;
+    }
     const idx = isEditing ? parseInt(editIdxStr, 10) : -1;
 
     if (isEditing && AppState.tickets[idx] && !canMutateTicket(AppState.tickets[idx])) {
@@ -10352,7 +10436,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
 
         activeCloudWriteCount++;
         lastCloudWriteAt = Date.now();
-        (async () => {
+        ticketCloudWriteChain = ticketCloudWriteChain.then(async () => {
             let lastErrMsg = "";
             let savedInCloud = false;
             try {
@@ -10437,7 +10521,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
                 lastCloudWriteAt = Date.now();
                 activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
             }
-        })();
+        }).catch(() => {});
     } finally {
         isSavingTicket = false;
         if (submitBtn) {
@@ -11045,6 +11129,65 @@ function updateLogsPaginationUI(totalFiltered, startIdx, endIdx) {
     if (lastBtn) lastBtn.disabled = logsCurrentPage >= logsTotalPages;
 }
 
+function parseTicketSortKey(t) {
+    const cleanDate = formatCleanDate(t?.dateReceived || '');
+    let dateTs = Number.MAX_SAFE_INTEGER;
+    const dm = cleanDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (dm) {
+        dateTs = Date.UTC(parseInt(dm[3], 10), parseInt(dm[1], 10) - 1, parseInt(dm[2], 10));
+    }
+
+    const ref = String(t?.referralNo || '').trim().toUpperCase();
+    const parts = ref ? ref.split('-').map(p => p.trim()) : [];
+    const seqMatch = parts.length >= 4 ? parts[parts.length - 1].match(/^(\d+)$/) : null;
+    const dateDigitsMatch = parts.length >= 4 ? /^\d{8}$/.test(parts[1].replace(/\D/g, '')) : false;
+
+    const rawAdmin = String(t?.adminNo || '').trim().toUpperCase();
+    const adminMatch = rawAdmin.match(/\d+/);
+    const adminNum = adminMatch ? parseInt(adminMatch[0], 10) : Number.MAX_SAFE_INTEGER;
+    const adminStr = rawAdmin || 'ZZZ';
+
+    const rowIdxNum = parseInt(t?.rowIndex, 10);
+    const rowOrder = !isNaN(rowIdxNum) ? rowIdxNum : (typeof t?._origIndex === 'number' ? t._origIndex + 1000000 : Number.MAX_SAFE_INTEGER);
+
+    if (seqMatch && dateDigitsMatch) {
+        const prefix = parts[0] || '';
+        const refAdminMatch = parts[2].match(/\d+/);
+        const refAdminNum = refAdminMatch ? parseInt(refAdminMatch[0], 10) : adminNum;
+        return {
+            dateTs,
+            adminNum: refAdminNum,
+            adminStr: parts[2] || adminStr,
+            hasAutoSeq: 0,
+            prefix,
+            seqNum: parseInt(seqMatch[1], 10),
+            rowOrder
+        };
+    }
+
+    return {
+        dateTs,
+        adminNum,
+        adminStr,
+        hasAutoSeq: 1,
+        prefix: '',
+        seqNum: Number.MAX_SAFE_INTEGER,
+        rowOrder
+    };
+}
+
+function compareTicketsSequentially(a, b) {
+    const ka = parseTicketSortKey(a);
+    const kb = parseTicketSortKey(b);
+    if (ka.dateTs !== kb.dateTs) return ka.dateTs - kb.dateTs;
+    if (ka.adminNum !== kb.adminNum) return ka.adminNum - kb.adminNum;
+    if (ka.adminStr !== kb.adminStr) return ka.adminStr.localeCompare(kb.adminStr);
+    if (ka.hasAutoSeq !== kb.hasAutoSeq) return ka.hasAutoSeq - kb.hasAutoSeq;
+    if (ka.prefix !== kb.prefix) return ka.prefix.localeCompare(kb.prefix);
+    if (ka.seqNum !== kb.seqNum) return ka.seqNum - kb.seqNum;
+    return ka.rowOrder - kb.rowOrder;
+}
+
 function renderTable() {
     renderPendingEditApprovalsPanel();
     const tbody = document.getElementById('ticketTableBody');
@@ -11111,6 +11254,8 @@ function renderTable() {
         }
         return true;
     });
+
+    filtered.sort(compareTicketsSequentially);
 
     const filterSig = [q, platFilter, statFilter, actionFilter, catFilter, dateFilter, scopeFilter].join('|');
     if (filterSig !== lastLogsFilterSig) {
