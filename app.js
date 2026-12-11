@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261211v127";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
+const APP_BUILD_VERSION = "20261211v128";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -227,7 +227,7 @@ let AppState = {
             notedDesig: "Head, LTO COMMS/CPAO"
         },
         preferences: {
-            systemName: "LTO Konek",
+            systemName: "LTO Central Public Assistance Office",
             systemSubtitle: "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal",
             colorMode: "dark",
             accentTheme: "sky",
@@ -284,10 +284,10 @@ function getCurrentColorMode() {
 
 function applySystemBranding() {
     const pref = AppState.settings?.preferences || {};
-    let sysName = String(pref.systemName || "LTO Konek").trim() || "LTO Konek";
+    let sysName = String(pref.systemName || "LTO Central Public Assistance Office").trim() || "LTO Central Public Assistance Office";
     if (/^(?:LTO\s+)?PAT\/SMT(?:\s+Logs)?(?:\s+System)?$/i.test(sysName)) {
-        sysName = "LTO Konek";
-        if (AppState.settings?.preferences) AppState.settings.preferences.systemName = "LTO Konek";
+        sysName = "LTO Central Public Assistance Office";
+        if (AppState.settings?.preferences) AppState.settings.preferences.systemName = "LTO Central Public Assistance Office";
     }
     const sysSubtitle = String(pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal").trim();
     const titleEl = document.getElementById("headerSystemTitle");
@@ -510,7 +510,7 @@ function getDefaultSettingsObject() {
             notedDesig: "Head, LTO COMMS/CPAO"
         },
         preferences: {
-            systemName: "LTO Konek",
+            systemName: "LTO Central Public Assistance Office",
             systemSubtitle: "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal",
             colorMode: "dark",
             accentTheme: "sky",
@@ -790,7 +790,7 @@ function populateEnhancedSettingsUI() {
     // Preferences section
     const sysNameIn = document.getElementById("cfgPrefSystemName");
     const sysSubIn = document.getElementById("cfgPrefSystemSubtitle");
-    if (sysNameIn) sysNameIn.value = pref.systemName || "LTO Konek";
+    if (sysNameIn) sysNameIn.value = pref.systemName || "LTO Central Public Assistance Office";
     if (sysSubIn) sysSubIn.value = pref.systemSubtitle || "Central Public Assistance Office (CPAO) • Complaint & Ticket Resolution Portal";
     renderSystemLogoPreview();
     const modeSel = document.getElementById("cfgPrefColorMode");
@@ -12832,7 +12832,7 @@ async function openPortableSearchWindow() {
     const doc = win.document;
     const sysName = (AppState.settings?.preferences?.systemName && !/^(?:LTO\s+)?PAT\/SMT(?:\s+Logs)?(?:\s+System)?$/i.test(AppState.settings.preferences.systemName))
         ? AppState.settings.preferences.systemName
-        : 'LTO Konek';
+        : 'LTO Central Public Assistance Office';
 
     doc.open();
     doc.write(`<!DOCTYPE html>
