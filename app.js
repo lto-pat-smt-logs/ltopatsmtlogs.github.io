@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261210v108";
+const APP_BUILD_VERSION = "20261210v109";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -5183,8 +5183,24 @@ function populateDropdowns() {
     }
     if(filterStat) {
         let cur = filterStat.value;
+        const allStatusesList = [];
+        const seenStatuses = new Set();
+        (AppState.settings.statuses || []).forEach(s => {
+            const clean = String(s || '').replace(/\s+/g, ' ').trim();
+            if (clean && !seenStatuses.has(clean.toLowerCase())) {
+                seenStatuses.add(clean.toLowerCase());
+                allStatusesList.push(clean);
+            }
+        });
+        (AppState.tickets || []).forEach(t => {
+            const clean = String(t.status || '').replace(/\s+/g, ' ').trim();
+            if (clean && !seenStatuses.has(clean.toLowerCase())) {
+                seenStatuses.add(clean.toLowerCase());
+                allStatusesList.push(clean);
+            }
+        });
         filterStat.innerHTML = '<option value="">All Statuses</option>';
-        (AppState.settings.statuses || []).forEach(s => { filterStat.innerHTML += `<option value="${s}">${s}</option>`; });
+        allStatusesList.forEach(s => { filterStat.innerHTML += `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`; });
         if(cur) filterStat.value = cur;
     }
 
@@ -10894,9 +10910,9 @@ function renderTable() {
     let filtered = AppState.tickets.filter((t, idx) => {
         t._origIndex = idx;
         if (hasActiveSearchQuery) {
-            const qTrim = q.trim();
+            const qTrim = q.replace(/\s+/g, ' ').trim();
             const searchMatch =
-                (t.referralNo && String(t.referralNo).toLowerCase().includes(qTrim)) ||
+                (t.referralNo && String(t.referralNo).replace(/\s+/g, ' ').toLowerCase().includes(qTrim)) ||
                 (t.platform && String(t.platform).toLowerCase().includes(qTrim)) ||
                 (t.actionTaken && String(t.actionTaken).toLowerCase().includes(qTrim)) ||
                 (t.status && String(t.status).toLowerCase().includes(qTrim)) ||
@@ -10914,11 +10930,11 @@ function renderTable() {
         if (!hasActiveSearchQuery && scopeFilter === 'my') {
             if (!isTicketOwnedByCurrentUser(t)) return false;
         }
-        if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
-        if (statFilter && String(t.status || '').trim().toLowerCase() !== statFilter.trim().toLowerCase()) return false;
-        if (actionFilter && String(t.actionTaken || '').trim().toLowerCase() !== actionFilter.trim().toLowerCase()) return false;
-        if (catFilter && String(t.category || '').trim().toLowerCase() !== catFilter.trim().toLowerCase()) return false;
-        if (dateFilter) {
+        if (platFilter && String(t.platform || '').replace(/\s+/g, ' ').trim().toLowerCase() !== platFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (statFilter && String(t.status || '').replace(/\s+/g, ' ').trim().toLowerCase() !== statFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (actionFilter && String(t.actionTaken || '').replace(/\s+/g, ' ').trim().toLowerCase() !== actionFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (catFilter && String(t.category || '').replace(/\s+/g, ' ').trim().toLowerCase() !== catFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (!hasActiveSearchQuery && dateFilter) {
             const filterMDY = isoToMMDDYYYY(dateFilter);
             const cleanTD = formatCleanDate(t.dateReceived);
             if (cleanTD !== filterMDY && mmddyyyyToISO(cleanTD) !== dateFilter) return false;
@@ -11091,23 +11107,24 @@ function getScopedTicketsForStats() {
 
     return allTickets.filter(t => {
         if (q) {
+            const qNorm = q.replace(/\s+/g, ' ').trim();
             const searchMatch =
-                (t.referralNo && String(t.referralNo).toLowerCase().includes(q)) ||
-                (t.platform && String(t.platform).toLowerCase().includes(q)) ||
-                (t.actionTaken && String(t.actionTaken).toLowerCase().includes(q)) ||
-                (t.status && String(t.status).toLowerCase().includes(q)) ||
-                (t.ticketType && String(t.ticketType).toLowerCase().includes(q)) ||
-                (t.dateReceived && String(t.dateReceived).toLowerCase().includes(q)) ||
-                (t.complainantName && String(t.complainantName).toLowerCase().includes(q)) ||
-                (t.ticketDetails && String(t.ticketDetails).toLowerCase().includes(q)) ||
-                (t.responseDetails && String(t.responseDetails).toLowerCase().includes(q)) ||
-                (t.remarks && String(t.remarks).toLowerCase().includes(q)) ||
-                (t.category && String(t.category).toLowerCase().includes(q)) ||
-                (t.adminNo && String(t.adminNo).toLowerCase().includes(q)) ||
-                (t.extraData && Object.values(t.extraData).some(val => String(val).toLowerCase().includes(q)));
-            return !!searchMatch;
+                (t.referralNo && String(t.referralNo).replace(/\s+/g, ' ').toLowerCase().includes(qNorm)) ||
+                (t.platform && String(t.platform).toLowerCase().includes(qNorm)) ||
+                (t.actionTaken && String(t.actionTaken).toLowerCase().includes(qNorm)) ||
+                (t.status && String(t.status).toLowerCase().includes(qNorm)) ||
+                (t.ticketType && String(t.ticketType).toLowerCase().includes(qNorm)) ||
+                (t.dateReceived && String(t.dateReceived).toLowerCase().includes(qNorm)) ||
+                (t.complainantName && String(t.complainantName).toLowerCase().includes(qNorm)) ||
+                (t.ticketDetails && String(t.ticketDetails).toLowerCase().includes(qNorm)) ||
+                (t.responseDetails && String(t.responseDetails).toLowerCase().includes(qNorm)) ||
+                (t.remarks && String(t.remarks).toLowerCase().includes(qNorm)) ||
+                (t.category && String(t.category).toLowerCase().includes(qNorm)) ||
+                (t.adminNo && String(t.adminNo).toLowerCase().includes(qNorm)) ||
+                (t.extraData && Object.values(t.extraData).some(val => String(val).toLowerCase().includes(qNorm)));
+            if (!searchMatch) return false;
         }
-        if (scopeFilter === 'my') {
+        if (!q && scopeFilter === 'my') {
             const tAdminRaw = String(t.adminNo || '').trim().toLowerCase();
             const tDigits = tAdminRaw.replace(/\D/g, '');
             const matchesAdmin = myAdminKey
@@ -11115,11 +11132,11 @@ function getScopedTicketsForStats() {
                 : isTicketOwnedByCurrentUser(t);
             if (!matchesAdmin) return false;
         }
-        if (platFilter && String(t.platform || '').trim().toLowerCase() !== platFilter.trim().toLowerCase()) return false;
-        if (statFilter && String(t.status || '').trim().toLowerCase() !== statFilter.trim().toLowerCase()) return false;
-        if (actionFilter && String(t.actionTaken || '').trim().toLowerCase() !== actionFilter.trim().toLowerCase()) return false;
-        if (catFilter && String(t.category || '').trim().toLowerCase() !== catFilter.trim().toLowerCase()) return false;
-        if (dateFilter) {
+        if (platFilter && String(t.platform || '').replace(/\s+/g, ' ').trim().toLowerCase() !== platFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (statFilter && String(t.status || '').replace(/\s+/g, ' ').trim().toLowerCase() !== statFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (actionFilter && String(t.actionTaken || '').replace(/\s+/g, ' ').trim().toLowerCase() !== actionFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (catFilter && String(t.category || '').replace(/\s+/g, ' ').trim().toLowerCase() !== catFilter.replace(/\s+/g, ' ').trim().toLowerCase()) return false;
+        if (!q && dateFilter) {
             const filterMDY = isoToMMDDYYYY(dateFilter);
             const cleanTD = formatCleanDate(t.dateReceived);
             if (cleanTD !== filterMDY && mmddyyyyToISO(cleanTD) !== dateFilter) return false;
