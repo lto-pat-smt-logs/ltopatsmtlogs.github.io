@@ -155,8 +155,15 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                 obj = obj.data;
             }
         }
-        if (obj && typeof obj === 'object' && (obj.categories || obj.categoryGroups || obj.platforms || obj.endorsementForm || obj.reportConfig || obj.reportColumns || obj.preferences || obj.integrations)) {
-            return obj;
+        if (obj && typeof obj === 'object') {
+            ['platforms', 'categoryGroups', 'categories', 'ticketTypes', 'actionsTaken', 'statuses', 'endorsementForm', 'reportColumns', 'reportConfig', 'preferences', 'notifications', 'security', 'integrations', 'userPortalSchedules'].forEach(k => {
+                if (typeof obj[k] === 'string' && obj[k].trim()) {
+                    try { obj[k] = JSON.parse(obj[k]); } catch (e) {}
+                }
+            });
+            if (obj.categories || obj.categoryGroups || obj.platforms || obj.endorsementForm || obj.reportConfig || obj.reportColumns || obj.preferences || obj.integrations) {
+                return obj;
+            }
         }
         return null;
     };
@@ -347,7 +354,17 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                 }
             }
             if (btnText) btnText.textContent = 'Opening app...';
-            sessionStorage.setItem('LTO_LOGIN_SETTINGS_SYNCED_AT', String(Date.now()));
+            let hasSyncedCats = false;
+            try {
+                const checkRaw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+                const grpCount = checkRaw.categoryGroups ? Object.values(checkRaw.categoryGroups).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0) : 0;
+                hasSyncedCats = grpCount > 0 || (Array.isArray(checkRaw.categories) && checkRaw.categories.length > 0);
+            } catch (e) {}
+            if (cloudSettings && hasSyncedCats) {
+                sessionStorage.setItem('LTO_LOGIN_SETTINGS_SYNCED_AT', String(Date.now()));
+            } else {
+                sessionStorage.removeItem('LTO_LOGIN_SETTINGS_SYNCED_AT');
+            }
         } catch (err) {
             console.warn('Pre-login settings sync check skipped:', err);
         }
@@ -408,7 +425,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(prefetchedSettingsPromise);
-    window.location.href = 'index.html?v=20261211v114';
+    window.location.href = 'index.html?v=20261211v116';
 });
 </script>
 <script>
@@ -437,7 +454,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261211v114';
+    var CURRENT_LOGIN_BUILD = '20261211v116';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {

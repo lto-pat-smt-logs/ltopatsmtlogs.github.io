@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261211v114";
+const APP_BUILD_VERSION = "20261211v116";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3488,10 +3488,12 @@ async function ensureSettingsSyncedBeforeAppLoad() {
             sessionStorage.removeItem('LTO_LOGIN_SETTINGS_SYNCED_AT');
             if ((Date.now() - loginSyncedAt) < 15000 && !hasPendingSettingsSync() && !!localStorage.getItem(SETTINGS_STORAGE_KEY)) {
                 ensureCategoryGroupsInitialized();
-                getEndorsementFormConfig();
-                persistLocalSettingsCache();
-                setStartupSyncOverlay(false);
-                return;
+                if (Array.isArray(AppState.settings?.categories) && AppState.settings.categories.length > 0) {
+                    getEndorsementFormConfig();
+                    persistLocalSettingsCache();
+                    setStartupSyncOverlay(false);
+                    return;
+                }
             }
         }
     } catch (e) {}
@@ -9420,6 +9422,28 @@ function autoGenTicketNo(force = false) {
     }
 }
 
+function buildTicketExactSignature(t) {
+    if (!t || typeof t !== 'object') return '';
+    const norm = (v, isDate = false) => {
+        const raw = isDate ? formatCleanDate(v || '') : String(v || '');
+        return raw.replace(/\s+/g, ' ').trim().toLowerCase();
+    };
+    return [
+        norm(t.adminNo),
+        norm(t.platform),
+        norm(t.referralNo),
+        norm(t.dateReceived, true),
+        norm(t.category),
+        norm(t.ticketType),
+        norm(t.complainantName),
+        norm(t.ticketDetails),
+        norm(t.responseDetails),
+        norm(t.actionTaken),
+        norm(t.status),
+        norm(t.remarks)
+    ].join('|');
+}
+
 function saveTicketForm(e) {
     e.preventDefault();
     if (isSavingTicket) return;
@@ -9497,6 +9521,19 @@ function saveTicketForm(e) {
         is24Hours: is24hChecked,
         extraData
     };
+
+    if (!isEditing) {
+        const newExactSig = buildTicketExactSignature(newTicket);
+        const exactDup = AppState.tickets.find(item => buildTicketExactSignature(item) === newExactSig);
+        if (exactDup) {
+            showSystemAlert(
+                "Duplicate Ticket Blocked",
+                `An identical ticket (1:1 from Admin No. through Remarks) already exists (${exactDup.referralNo || 'No Ref #'} on ${formatCleanDate(exactDup.dateReceived) || '—'}). Duplicate entry prevented.`,
+                "🛑"
+            );
+            return;
+        }
+    }
 
     const compTrimmed = String(newTicket.complainantName || '').trim().toLowerCase();
     const catTrimmed = String(newTicket.category || '').trim().toLowerCase();
@@ -10246,12 +10283,24 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
 
     try {
         let targetRowIdx = null;
+        let pushedExactSig = '';
         if (isEditing && idx >= 0 && AppState.tickets[idx]) {
             const prevTicket = AppState.tickets[idx];
             targetRowIdx = prevTicket.rowIndex || (idx + 2);
             newTicket.rowIndex = targetRowIdx;
             AppState.tickets[idx] = newTicket;
         } else {
+            pushedExactSig = buildTicketExactSignature(newTicket);
+            if (AppState.tickets.some(item => buildTicketExactSignature(item) === pushedExactSig)) {
+                isSavingTicket = false;
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = originalBtnText;
+                }
+                document.getElementById('ticketModal').style.display = 'none';
+                showToast("Duplicate prevented — identical ticket already exists.");
+                return;
+            }
             AppState.tickets.push(newTicket);
         }
 
@@ -10297,6 +10346,24 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
 
                             const clientKey = `${String(newTicket.referralNo || '').trim().toLowerCase()}|${String(newTicket.dateReceived || '').trim()}|${String(newTicket.complainantName || '').trim().toLowerCase()}`;
                             removePendingTicketSync(clientKey);
+
+                            if (!isEditing && resData && resData.duplicate === true) {
+                                // Remove the optimistic local duplicate since cloud already had this exact 1:1 ticket
+                                let removed = false;
+                                AppState.tickets = AppState.tickets.filter(item => {
+                                    if (!removed && item === newTicket) {
+                                        removed = true;
+                                        return false;
+                                    }
+                                    return true;
+                                });
+                                saveStorage();
+                                renderTable();
+                                updateKPIs();
+                                updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
+                                showToast("Duplicate prevented — identical ticket already exists in Google Sheets.");
+                                break;
+                            }
 
                             const savedIdx = AppState.tickets.findIndex(item =>
                                 String(item.referralNo || '').trim().toLowerCase() === String(newTicket.referralNo || '').trim().toLowerCase() &&
