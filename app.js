@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
 const APP_BUILD_VERSION = "20261211v128";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
