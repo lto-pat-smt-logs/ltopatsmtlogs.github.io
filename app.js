@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261214v136";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
+const APP_BUILD_VERSION = "20261214v139";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -10522,10 +10522,52 @@ function rejectPendingTicketEdit(reqId) {
     );
 }
 
+function isOnlyStatusOrActionTakenChanged(origTicket, newTicket) {
+    if (!origTicket || !newTicket) return false;
+    const normText = (v) => String(v ?? '').replace(/\r\n/g, '\n').trim();
+    const normDate = (v) => {
+        const raw = normText(v);
+        if (!raw) return '';
+        if (typeof formatCleanDate === 'function') {
+            const cleaned = formatCleanDate(typeof isoToMMDDYYYY === 'function' ? isoToMMDDYYYY(raw) : raw);
+            if (cleaned) return cleaned;
+        }
+        return raw;
+    };
+    const protectedFields = [
+        'adminNo',
+        'platform',
+        'referralNo',
+        'category',
+        'ticketType',
+        'complainantName',
+        'ticketDetails',
+        'responseDetails'
+    ];
+    for (const field of protectedFields) {
+        if (normText(origTicket[field]) !== normText(newTicket[field])) return false;
+    }
+    if (normDate(origTicket.dateReceived) !== normDate(newTicket.dateReceived)) return false;
+
+    const customFields = (AppState.settings && Array.isArray(AppState.settings.customFields)) ? AppState.settings.customFields : [];
+    const origExtra = origTicket.extraData || {};
+    const nextExtra = newTicket.extraData || {};
+    for (const cf of customFields) {
+        if (!cf || !cf.id) continue;
+        if (normText(origExtra[cf.id]) !== normText(nextExtra[cf.id])) return false;
+    }
+    const statusChanged = normText(origTicket.status) !== normText(newTicket.status);
+    const prev24h = !!(origTicket.is24Hours || origExtra.is24Hours);
+    const next24h = !!(newTicket.is24Hours || nextExtra.is24Hours);
+    if (!statusChanged && prev24h !== next24h) return false;
+    return true;
+}
+
 async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval = false) {
     if (isSavingTicket) return;
-    if (isEditing && !bypassApproval && !isSuperAdmin() && !isAdminTL()) {
-        const origTicket = (idx >= 0 && AppState.tickets[idx]) ? AppState.tickets[idx] : editingTicketOriginalState;
+    const origTicket = editingTicketOriginalState || ((isEditing && idx >= 0 && AppState.tickets[idx]) ? AppState.tickets[idx] : null);
+    const skipApprovalForStatusOrAction = isEditing && !bypassApproval && !isSuperAdmin() && !isAdminTL() && isOnlyStatusOrActionTakenChanged(origTicket, newTicket);
+    if (isEditing && !bypassApproval && !skipApprovalForStatusOrAction && !isSuperAdmin() && !isAdminTL()) {
         const targetRowIdx = origTicket && origTicket.rowIndex ? origTicket.rowIndex : (idx >= 0 ? idx + 2 : null);
         newTicket.rowIndex = targetRowIdx;
         const tKey = getTicketApprovalKey(origTicket || newTicket);
