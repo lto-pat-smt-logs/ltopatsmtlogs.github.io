@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261211v128" />
+<link rel="stylesheet" href="style.css?v=20261214v135" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -134,11 +134,14 @@
                     <h1 id="headerSystemTitle" class="font-extrabold text-base lg:text-lg tracking-tight text-white">LTO Central Public Assistance Office</h1>
                     <span id="userRoleBadge" class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30">SUPER ADMIN</span>
                 </div>
-                <p id="headerSystemSubtitle" class="text-[11px] text-slate-400 font-medium">Central Public Assistance Office (CPAO) • Complaint &amp; Ticket Resolution Portal</p>
+                <p id="headerSystemSubtitle" class="text-[11px] text-slate-400 font-medium truncate max-w-[58vw] md:max-w-none">Central Public Assistance Office (CPAO) • Complaint &amp; Ticket Resolution Portal</p>
             </div>
         </div>
+        <button type="button" id="btnMobileHeaderMenu" onclick="toggleMobileHeaderDrawer()" aria-expanded="false" aria-controls="headerActionsContainer" class="md:hidden px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer ml-auto">
+            <span>☰</span> <span>Menu</span>
+        </button>
 
-        <div class="flex items-center gap-2.5 flex-wrap">
+        <div id="headerActionsContainer" class="hidden md:flex w-full md:w-auto items-center gap-2 flex-wrap pt-2 md:pt-0 border-t md:border-t-0 border-slate-800/70">
             <button type="button" id="btnPortableSearch" onclick="openPortableSearchWindow()" title="Open Always-On-Top Portable Search Bar (for other tabs/apps)" class="px-3 py-1.5 rounded-lg bg-sky-900/70 hover:bg-sky-800 text-sky-200 border border-sky-700/60 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
                 <span>📌</span> <span>Portable Search</span>
             </button>
@@ -152,12 +155,12 @@
                     <span>🔔</span>
                     <span id="notificationBellBadge" class="hidden -mr-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold leading-none">0</span>
                 </button>
-                <div id="notificationDropdown" class="hidden absolute right-0 mt-2 w-80 sm:w-96 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-[95] overflow-hidden">
+                <div id="notificationDropdown" class="hidden absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-1rem)] bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-[95] overflow-hidden">
                     <div class="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/80">
                         <span class="text-xs font-extrabold text-white">🔔 Notifications</span>
                         <div class="flex items-center gap-2">
                             <button type="button" id="btnMarkAllNotifsRead" onclick="markAllApprovalNotificationsRead()" class="hidden text-[10px] font-bold text-sky-400 hover:text-sky-300 cursor-pointer">Mark all read</button>
-                            <button type="button" onclick="closeNotificationDropdown()" class="text-slate-400 hover:text-white text-xs font-bold cursor-pointer">✕</button>
+                            <button type="button" onclick="closeNotificationDropdown()" class="text-slate-400 hover:text-white text-xs font-bold cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
                         </div>
                     </div>
                     <div id="notificationDropdownList" class="max-h-96 overflow-y-auto p-2.5 space-y-2 text-xs"></div>
@@ -195,39 +198,39 @@
     </div>
 
     <nav aria-label="Primary Workspace Tabs" role="tablist" class="w-[94%] max-w-none mx-auto mt-3 pt-2 border-t border-slate-800/80 flex items-center gap-1.5 overflow-x-auto">
-        <button type="button" role="tab" aria-selected="true" id="tabBtnLogs" onclick="switchMainTab('logs')" title="PAT/SMT Logs Sheet" aria-label="PAT/SMT Logs Sheet" class="px-3.5 py-2 text-base font-bold text-sky-400 border-b-2 border-sky-400 flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>📋</span>
+        <button type="button" role="tab" aria-selected="true" id="tabBtnLogs" onclick="switchMainTab('logs')" title="PAT/SMT Logs Sheet" aria-label="PAT/SMT Logs Sheet" class="px-3 py-2 text-xs font-bold text-sky-400 border-b-2 border-sky-400 flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>📋</span><span>Logs</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnFollowups" onclick="switchMainTab('followups')" title="For Follow-ups (24H Expired &amp; Overdue)" aria-label="For Follow-ups" class="relative px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer">
-            <span>⏰</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnFollowups" onclick="switchMainTab('followups')" title="For Follow-ups (24H Expired &amp; Overdue)" aria-label="For Follow-ups" class="relative px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>⏰</span><span>Follow-ups</span>
             <span id="followupsTabBadge" class="hidden px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold leading-none">0</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnAccomplishment" onclick="switchMainTab('accomplishment')" title="Accomplishment Report" aria-label="Accomplishment Report" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>🏅</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnAccomplishment" onclick="switchMainTab('accomplishment')" title="Accomplishment Report" aria-label="Accomplishment Report" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>🏅</span><span>Accomplishment</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnReports" onclick="switchMainTab('reports')" title="Reports &amp; Analytics" aria-label="Reports &amp; Analytics" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>📈</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnReports" onclick="switchMainTab('reports')" title="Reports &amp; Analytics" aria-label="Reports &amp; Analytics" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>📈</span><span>Reports</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnWorkflow" onclick="switchMainTab('workflow')" title="Workflow Guide" aria-label="Workflow Guide" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>🧭</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnWorkflow" onclick="switchMainTab('workflow')" title="Workflow Guide" aria-label="Workflow Guide" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>🧭</span><span>Workflow</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnClipboard" onclick="switchMainTab('clipboard')" title="Responder Clipboard" aria-label="Responder Clipboard" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>💬</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnClipboard" onclick="switchMainTab('clipboard')" title="Responder Clipboard" aria-label="Responder Clipboard" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>💬</span><span>Clipboard</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnWorkday" onclick="switchMainTab('workday')" title="20-Day Workday Calc" aria-label="20-Day Workday Calc" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>🗓️</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnWorkday" onclick="switchMainTab('workday')" title="20-Day Workday Calc" aria-label="20-Day Workday Calc" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>🗓️</span><span>Workday</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnDirectory" onclick="switchMainTab('directory')" title="LTO Directory" aria-label="LTO Directory" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>🏛️</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnDirectory" onclick="switchMainTab('directory')" title="LTO Directory" aria-label="LTO Directory" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>🏛️</span><span>Directory</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnTemplate" onclick="switchMainTab('template')" title="Endorsement Template" aria-label="Endorsement Template" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>✉️</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnTemplate" onclick="switchMainTab('template')" title="Endorsement Template" aria-label="Endorsement Template" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>✉️</span><span>Template</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnUsers" onclick="switchMainTab('users')" title="User Accounts" aria-label="User Accounts" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>👥</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnUsers" onclick="switchMainTab('users')" title="User Accounts" aria-label="User Accounts" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>👥</span><span>Users</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" id="tabBtnSettings" onclick="switchMainTab('settings')" title="Superadmin Settings" aria-label="Superadmin Settings" class="px-3.5 py-2 text-base font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center whitespace-nowrap transition cursor-pointer">
-            <span>🛠️</span>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnSettings" onclick="switchMainTab('settings')" title="Superadmin Settings" aria-label="Superadmin Settings" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>🛠️</span><span>Settings</span>
         </button>
     </nav>
 </header>
@@ -240,7 +243,7 @@
         </div>
         <div class="flex items-center gap-2 shrink-0">
             <button type="button" onclick="switchMainTab('followups')" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-[11px] font-bold cursor-pointer">View For Follow-ups</button>
-            <button type="button" onclick="dismiss24hBanner()" class="text-amber-300 hover:text-white font-bold text-xs px-2 cursor-pointer">✕</button>
+            <button type="button" onclick="dismiss24hBanner()" class="text-amber-300 hover:text-white font-bold text-xs px-2 cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
     </div>
 </div>
@@ -253,7 +256,7 @@
         </div>
         <div class="flex items-center gap-2 shrink-0">
             <button type="button" onclick="switchMainTab('followups')" class="px-2.5 py-1 bg-rose-700 hover:bg-rose-600 text-white rounded text-[11px] font-bold cursor-pointer">View For Follow-ups</button>
-            <button type="button" onclick="dismissEndorsementOverdueBanner()" class="text-rose-300 hover:text-white font-bold text-xs px-2 cursor-pointer">✕</button>
+            <button type="button" onclick="dismissEndorsementOverdueBanner()" class="text-rose-300 hover:text-white font-bold text-xs px-2 cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
     </div>
 </div>
@@ -401,7 +404,7 @@
         <div class="glass-panel rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="text-sm font-extrabold text-white">⏰ For Follow-ups Queue</h2>
-                <p class="text-[11px] text-slate-400">Pending tickets whose 24-hour follow-up timer expired or whose endorsement due date has passed.</p>
+                <p class="text-[11px] text-slate-300">Pending tickets whose 24-hour follow-up timer expired or whose endorsement due date has passed.</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
                 <select id="followupsFilterType" onchange="renderFollowupsView()" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-200 outline-none">
@@ -419,7 +422,7 @@
         </div>
 
         <div class="glass-panel rounded-xl overflow-hidden">
-            <div class="overflow-x-auto max-h-[65vh]">
+            <div class="overflow-x-auto max-h-[65vh] table-sticky-scroll">
                 <table class="data-table">
                     <thead>
                         <tr>
@@ -1277,7 +1280,7 @@
 <div id="globalSystemTimePickerPopup" class="hidden fixed z-[85] w-64 bg-slate-900 border border-slate-700 rounded-xl p-3 shadow-2xl space-y-3 text-xs">
     <div class="flex items-center justify-between border-b border-slate-800 pb-2">
         <span class="text-xs font-extrabold text-white">🕒 Select Time</span>
-        <button type="button" onclick="closeGlobalSystemTimePicker()" class="text-slate-400 hover:text-white text-xs font-bold cursor-pointer">✕</button>
+        <button type="button" onclick="closeGlobalSystemTimePicker()" class="text-slate-400 hover:text-white text-xs font-bold cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="grid grid-cols-3 gap-2">
         <div>
@@ -1314,7 +1317,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 id="signatoryModalTitle" class="text-base font-extrabold text-white">Add Report Signatory</h3>
-            <button type="button" onclick="closeSignatoryModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeSignatoryModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveSignatoryForm(event)" class="space-y-3">
             <input type="hidden" id="editSignatoryIndex" />
@@ -1343,15 +1346,15 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 id="ticketModalTitle" class="text-base font-extrabold text-white">Add New Ticket Log</h3>
-            <button type="button" onclick="closeTicketModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeTicketModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveTicketForm(event)" class="space-y-3 text-xs">
             <input type="hidden" id="editTicketIndex" />
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Admin No.</label><input type="text" id="formAdminNo" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
-                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Platform</label><select id="formPlatform" onchange="autoGenTicketNo(false)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
+                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Admin No.<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><input type="text" id="formAdminNo" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
+                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Platform<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><select id="formPlatform" required onchange="autoGenTicketNo(false)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
                 <div>
-                    <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Referral / Ticket No.</label>
+                    <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Referral / Ticket No.<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label>
                     <div class="flex gap-1">
                         <input type="text" id="formReferralNo" required readonly aria-readonly="true" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 font-mono text-slate-400 opacity-75 cursor-not-allowed" />
                         <button type="button" onclick="autoGenTicketNo(true)" title="Generate Ticket No." class="px-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-sky-300 font-bold cursor-pointer">⚡</button>
@@ -1361,31 +1364,31 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                    <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Date Received</label>
+                    <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Date Received<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label>
                     <div class="flex gap-1">
                         <input type="hidden" id="formDateReceived" onchange="autoGenTicketNo(false)" />
-                        <input type="text" id="formDateReceivedDisplay" readonly onclick="openSystemDatePicker('formDateReceived', this)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-white cursor-pointer" />
+                        <input type="text" id="formDateReceivedDisplay" required readonly onclick="openSystemDatePicker('formDateReceived', this)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-white cursor-pointer" />
                         <button type="button" onclick="setFormDateToday()" class="px-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-[10px] font-bold text-sky-300 cursor-pointer">Today</button>
                     </div>
                 </div>
                 <div class="relative sm:col-span-2">
-                    <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Concern Category</label>
-                    <input type="text" id="formCategorySearch" onfocus="showCategoryDropdown()" oninput="filterCategoryDropdown(this.value)" placeholder="Select or type concern category..." class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" />
+                    <label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Concern Category<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label>
+                    <input type="text" id="formCategorySearch" required onfocus="showCategoryDropdown()" oninput="filterCategoryDropdown(this.value)" placeholder="Select or type concern category..." class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" />
                     <div id="categoryDropdownList" class="hidden absolute left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50"></div>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Type of Ticket</label><select id="formTicketType" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
-                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Name of Complainant</label><input type="text" id="formComplainantName" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
+                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Type of Ticket<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><select id="formTicketType" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
+                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Name of Complainant<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><input type="text" id="formComplainantName" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
             </div>
 
-            <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Details of Ticket</label><textarea id="formTicketDetails" rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></textarea></div>
-            <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Details of Response</label><textarea id="formResponseDetails" rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></textarea></div>
+            <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Details of Ticket<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><textarea id="formTicketDetails" required rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></textarea></div>
+            <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Details of Response<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><textarea id="formResponseDetails" required rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></textarea></div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Action Taken</label><select id="formActionTaken" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
-                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Status</label><select id="formStatus" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
+                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Action Taken<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><select id="formActionTaken" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
+                <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Status<span class="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span></label><select id="formStatus" required class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"></select></div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
@@ -1424,7 +1427,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="text-base font-extrabold text-white">📄 Generate Endorsement Letter</h3>
-            <button type="button" onclick="closeEndorseModal(false)" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeEndorseModal(false)" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="generateEndorsementLetter(event)" class="space-y-3">
             <input type="hidden" id="endorseTicketIndex" />
@@ -1527,7 +1530,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 id="settingModalTitle" class="text-base font-extrabold text-white">Setting Item</h3>
-            <button type="button" onclick="closeSettingModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeSettingModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveSettingItemForm(event)" class="space-y-3">
             <input type="hidden" id="settingModalType" />
@@ -1546,7 +1549,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 id="directoryModalTitle" class="text-base font-extrabold text-white">Directory Entry</h3>
-            <button type="button" onclick="closeDirectoryModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeDirectoryModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveDirectoryForm(event)" class="space-y-3">
             <input type="hidden" id="editDirectoryIndex" />
@@ -1576,7 +1579,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 id="officialModalTitle" class="text-base font-extrabold text-white">Official</h3>
-            <button type="button" onclick="closeOfficialModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeOfficialModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveOfficialForm(event)" class="space-y-3">
             <input type="hidden" id="editOfficialIndex" />
@@ -1600,7 +1603,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 id="userModalTitle" class="text-base font-extrabold text-white">User Account</h3>
-            <button type="button" onclick="closeUserModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeUserModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveUserForm(event)" class="space-y-3">
             <input type="hidden" id="editUserIndex" />
@@ -1690,7 +1693,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="text-base font-extrabold text-white">My Account Settings</h3>
-            <button type="button" onclick="closeMyAccountModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeMyAccountModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <form onsubmit="saveMyAccountForm(event)" class="space-y-3">
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Username</label><input type="text" id="myAccountUsername" readonly class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-400" /></div>
@@ -1718,7 +1721,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="text-base font-extrabold text-white">🖼️ Report Header &amp; Logos</h3>
-            <button type="button" onclick="closeReportConfigModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeReportConfigModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="space-y-3">
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Republic Line</label><input type="text" id="cfgRepRepublic" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
@@ -1821,7 +1824,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="text-base font-extrabold text-white">✉️ Endorsement Letter Header &amp; Logos</h3>
-            <button type="button" onclick="closeEndorseHeaderConfigModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeEndorseHeaderConfigModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="space-y-3">
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Republic Line</label><input type="text" id="tplHdrRepublic" oninput="renderEndorseHeaderLivePreview()" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
@@ -1918,7 +1921,7 @@
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="text-base font-extrabold text-white">Add Response Snippet</h3>
-            <button type="button" onclick="closeSnippetModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+            <button type="button" onclick="closeSnippetModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="space-y-3">
             <div><label class="block text-slate-400 font-bold mb-1 uppercase text-[10px]">Snippet Title</label><input type="text" id="newSnippetTitle" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white" /></div>
@@ -1952,7 +1955,7 @@
                 <h3 id="viewTicketRefTitle" class="text-base font-extrabold text-white font-mono truncate">Ticket Details</h3>
                 <span id="viewTicketStatusBadge" class="badge-closed shrink-0">Closed</span>
             </div>
-            <button type="button" onclick="closeViewTicketModal()" class="text-slate-400 hover:text-white text-sm font-bold px-2 py-1 rounded cursor-pointer shrink-0" aria-label="Close">✕</button>
+            <button type="button" onclick="closeViewTicketModal()" class="text-slate-400 hover:text-white text-sm font-bold px-2 py-1 rounded cursor-pointer shrink-0" aria-label="Close"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
 
         <div id="viewTicketModalBody" class="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-3.5">
@@ -2010,12 +2013,12 @@
         <div id="cloudSyncBannerTitle" class="text-xs font-extrabold text-emerald-400 tracking-wide">Cloud Sync Successful</div>
         <div id="cloudSyncBannerMessage" class="text-[11px] text-slate-200 mt-0.5 leading-snug">All cloud settings, schedules, and logs synchronized successfully.</div>
     </div>
-    <button type="button" onclick="hideCloudSyncSuccessBanner()" class="text-slate-400 hover:text-white text-xs font-bold px-1.5 py-0.5 rounded cursor-pointer" aria-label="Close">✕</button>
+    <button type="button" onclick="hideCloudSyncSuccessBanner()" class="text-slate-400 hover:text-white text-xs font-bold px-1.5 py-0.5 rounded cursor-pointer" aria-label="Close"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
 </div>
 
-<div id="toastContainer" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2"></div>
+<div id="toastContainer" class="fixed bottom-16 right-4 z-[90] flex flex-col gap-2 pointer-events-none max-w-[calc(100vw-2rem)]"></div>
 
-<script src="app.js?v=20261211v128"></script>
+<script src="app.js?v=20261214v135"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">
@@ -2028,7 +2031,7 @@
             </div>
             <div class="flex items-center gap-2">
                 <button type="button" onclick="closeQuickSearchModal(); openPortableSearchWindow();" class="px-2.5 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-[11px] font-bold cursor-pointer">📌 Pop-out (Always on Top)</button>
-                <button type="button" onclick="closeQuickSearchModal()" class="text-slate-400 hover:text-white text-sm font-bold cursor-pointer">✕</button>
+                <button type="button" onclick="closeQuickSearchModal()" class="text-slate-400 hover:text-white text-sm font-bold cursor-pointer"><svg class="w-4 h-4 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
             </div>
         </div>
         <div class="flex items-center gap-2">

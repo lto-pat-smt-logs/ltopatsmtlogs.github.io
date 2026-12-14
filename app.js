@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261211v128";
+const APP_BUILD_VERSION = "20261214v135";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -13,6 +13,21 @@ const PENDING_SYNC_QUEUE_KEY = "LTO_PENDING_SYNC_QUEUE_V1";
 const PENDING_SETTINGS_SYNC_KEY = "LTO_PENDING_SETTINGS_SYNC_KEY";
 const LAST_HANDLED_SUPER_SYNC_AT_KEY = "LTO_LAST_HANDLED_SUPER_SYNC_AT_V1";
 const LAST_HANDLED_FORCE_RELOAD_AT_KEY = "LTO_LAST_HANDLED_FORCE_RELOAD_AT_V1";
+const FORCE_RELOAD_BROADCAST_KEY = "LTO_FORCE_RELOAD_BROADCAST_V1";
+
+function getTabHandledForceReloadTs() {
+    try {
+        const s = Number(sessionStorage.getItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY) || 0);
+        if (s > 0) return s;
+    } catch (e) {}
+    return Number(localStorage.getItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY) || 0);
+}
+
+function setTabHandledForceReloadTs(ts) {
+    const val = String(Number(ts || 0));
+    try { sessionStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, val); } catch (e) {}
+    try { localStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, val); } catch (e) {}
+}
 
 const TIMER_24H_DURATION_MS = 24 * 60 * 60 * 1000;
 const TIMER_24H_CHECK_INTERVAL_MS = 60 * 1000;
@@ -2671,7 +2686,7 @@ function showToast(msg) {
     const container = document.getElementById('toastContainer');
     if (!container) return;
     const toast = document.createElement('div');
-    toast.className = 'bg-slate-800 text-slate-100 border border-slate-700 text-xs px-3.5 py-2 rounded-lg shadow-xl flex items-center gap-2';
+    toast.className = 'pointer-events-auto bg-slate-800 text-slate-100 border border-slate-700 text-xs px-3.5 py-2 rounded-lg shadow-xl flex items-center gap-2';
     toast.innerHTML = `<span>✨</span> <span>${escapeHtml(msg)}</span>`;
     container.appendChild(toast);
     setTimeout(() => toast.remove(), 2500);
@@ -3233,9 +3248,9 @@ async function handleIncomingSuperSyncIfNeeded(cloudSettings) {
     if (!cloudSettings || typeof cloudSettings !== "object") return false;
 
     const remoteForceReloadTs = Number(cloudSettings._forceReloadAt || 0);
-    const localForceReloadTs = Number(localStorage.getItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY) || 0);
+    const localForceReloadTs = getTabHandledForceReloadTs();
     if (remoteForceReloadTs > localForceReloadTs) {
-        localStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, String(remoteForceReloadTs));
+        setTabHandledForceReloadTs(remoteForceReloadTs);
         if (remoteForceReloadTs > Number(localStorage.getItem(LAST_HANDLED_SUPER_SYNC_AT_KEY) || 0)) {
             localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(remoteForceReloadTs));
         }
@@ -3395,7 +3410,7 @@ async function pollRealtimeUpdates() {
     isPollingRealtime = true;
     realtimePollCycleCount++;
     try {
-        const shouldCheckSettings = (realtimePollCycleCount % 3 === 1);
+        const shouldCheckSettings = true;
         const logsPromise = fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 10000);
         const settingsPromise = shouldCheckSettings ? syncSharedCloudSettingsQuietly() : Promise.resolve(false);
         const usersPromise = shouldCheckSettings ? fetchUsersFromCloud().then(() => checkScheduledPortalAssignment()) : Promise.resolve();
@@ -3525,8 +3540,21 @@ function setupSessionAndIdleGuards() {
     });
 }
 
+let lastPortableSearchClosedAt = 0;
+
+function toggleMobileHeaderDrawer() {
+    const container = document.getElementById('headerActionsContainer');
+    const btn = document.getElementById('btnMobileHeaderMenu');
+    if (!container) return;
+    const isHidden = container.classList.contains('hidden');
+    container.classList.toggle('hidden', !isHidden);
+    container.classList.toggle('flex', isHidden);
+    if (btn) btn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+}
+
 async function checkAndApplyRemoteBuildUpdate() {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
+    if (Date.now() - lastPortableSearchClosedAt < 4000) return;
     try {
         const resp = await fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' });
         if (!resp.ok) return;
@@ -3581,7 +3609,7 @@ async function ensureSettingsSyncedBeforeAppLoad() {
                 );
                 await Promise.race([
                     saveAllSettingsToCloud(true),
-                    new Promise(resolve => setTimeout(resolve, 6000))
+                    new Promise(resolve => setTimeout(resolve, 12000))
                 ]);
             } else {
                 setPendingSettingsSync(false);
@@ -3653,7 +3681,7 @@ async function ensureSettingsSyncedBeforeAppLoad() {
                 }
                 const remoteForceTs = Number(cloudSettings?._forceReloadAt || 0);
                 if (remoteForceTs > 0) {
-                    localStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, String(remoteForceTs));
+                    setTabHandledForceReloadTs(remoteForceTs);
                 }
                 persistLocalSettingsCache();
             }
@@ -3763,6 +3791,7 @@ async function initSystem() {
                 fetchUsersFromCloud({ skipRender: true }).finally(tickBgPct),
                 fetchFromGoogleSheets({ skipRender: true }).finally(tickBgPct),
                 fetchOffDatesFromCloud({ skipRender: true }).finally(tickBgPct),
+                fetchDirectoryFromCloud({ skipRender: true }),
                 refreshLogsSheetSelector().catch(() => {})
             ]);
             applyThemeMode(getCurrentColorMode());
@@ -3803,6 +3832,28 @@ async function initSystem() {
     setInterval(checkAndApplyRemoteBuildUpdate, 45000);
     const pollMs = Math.max(8000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 8, 10) || 8) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
+    setInterval(() => {
+        if (document.hidden) syncSharedCloudSettingsQuietly().catch(() => {});
+    }, 12000);
+    window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === FORCE_RELOAD_BROADCAST_KEY && ev.newValue) {
+            try {
+                const payload = JSON.parse(ev.newValue);
+                const ts = Number(payload?.ts || 0);
+                if (ts > getTabHandledForceReloadTs()) {
+                    setTabHandledForceReloadTs(ts);
+                    showToast("📡 Force Refresh triggered — reloading...");
+                    setTimeout(() => {
+                        try {
+                            const u = new URL(window.location.href);
+                            u.searchParams.set("v", String(ts));
+                            window.location.replace(u.toString());
+                        } catch (e) { window.location.reload(); }
+                    }, 400);
+                }
+            } catch (e) {}
+        }
+    });
     setInterval(() => { render24HourReminderBanner(); renderEndorsementOverdueBanner();
     updateFollowupsBadgeAndView(); }, TIMER_24H_CHECK_INTERVAL_MS);
     window.addEventListener('focus', () => {
@@ -3811,7 +3862,10 @@ async function initSystem() {
         pollRealtimeUpdates();
     });
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) pollRealtimeUpdates();
+        if (!document.hidden) {
+            realtimePollCycleCount = 0;
+            pollRealtimeUpdates();
+        }
     });
 }
 
@@ -3847,6 +3901,7 @@ async function fetchAllCloudData() {
         await fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct);
         const logsOk = await fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct);
         await fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct);
+        await fetchDirectoryFromCloud({ skipRender: true });
         applyThemeMode(getCurrentColorMode());
     applySystemBranding();
         checkScheduledPortalAssignment();
@@ -4011,7 +4066,8 @@ async function executeSuperAdminForceRefreshAll() {
         AppState.settings._superSyncRequestedAt = nowTs;
         AppState.settings._superSyncRequestedBy = AppState.settings._forceReloadBy;
         AppState.settings._settingsUpdatedAt = nowTs;
-        localStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, String(nowTs));
+        try { sessionStorage.setItem(LAST_HANDLED_FORCE_RELOAD_AT_KEY, String(nowTs)); } catch (e) {}
+        try { localStorage.setItem(FORCE_RELOAD_BROADCAST_KEY, JSON.stringify({ ts: nowTs, by: AppState.settings._forceReloadBy })); } catch (e) {}
         localStorage.setItem(LAST_HANDLED_SUPER_SYNC_AT_KEY, String(nowTs));
         localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(nowTs));
 
@@ -4761,29 +4817,11 @@ function buildCloudSafeSettingsPayload(rawSettings) {
 
 async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPayload) {
     const safePayload = buildCloudSafeSettingsPayload(settingsPayload);
-    const serializedSettings = JSON.stringify(safePayload);
     settingsPayload = safePayload;
     const bodyObj = {
         action: actionName,
         sheet: "Settings",
         settings: settingsPayload,
-        settingsJson: serializedSettings,
-        platforms: settingsPayload.platforms,
-        categoryGroups: settingsPayload.categoryGroups,
-        categories: settingsPayload.categories,
-        ticketTypes: settingsPayload.ticketTypes,
-        actionsTaken: settingsPayload.actionsTaken,
-        statuses: settingsPayload.statuses,
-        enableResponderClipboard: !!settingsPayload.enableResponderClipboard,
-        enableFollowupsTab: settingsPayload.enableFollowupsTab !== false,
-        pauseLogsLogging: !!settingsPayload.pauseLogsLogging,
-        endorsementForm: settingsPayload.endorsementForm,
-        reportColumns: settingsPayload.reportColumns,
-        reportConfig: settingsPayload.reportConfig,
-        preferences: settingsPayload.preferences,
-        notifications: settingsPayload.notifications,
-        security: settingsPayload.security,
-        integrations: settingsPayload.integrations,
         updatedAt: settingsPayload._settingsUpdatedAt || Date.now()
     };
 
@@ -4937,11 +4975,17 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
         }
     } else {
         updateSyncStatusBadge("queued");
-        if (!silent) {
-            showToast("Settings saved locally & queued for Google Sheets sync.");
-        }
         lastSettingsSyncError = lastErr || "Connection/server error";
         console.warn("Settings cloud sync queued for retry:", lastSettingsSyncError);
+        if (!silent) {
+            showToast("⚠️ Saved locally only — Cloud sync failed: " + lastSettingsSyncError);
+        } else if (canEditGlobalSettings) {
+            const nowWarn = Date.now();
+            if (!window.__lastSettingsFailToastAt || nowWarn - window.__lastSettingsFailToastAt > 10000) {
+                window.__lastSettingsFailToastAt = nowWarn;
+                showToast("⚠️ Cloud settings save failed (" + lastSettingsSyncError + "). Check Apps Script deployment.");
+            }
+        }
     }
     lastCloudWriteAt = Date.now();
     activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
@@ -5161,9 +5205,63 @@ function loadDirectoryStorage() {
     }
 }
 
-function saveDirectoryStorage() {
+async function saveDirectoryToCloud() {
+    try {
+        const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+                action: "saveDirectory",
+                sheet: "Directory",
+                directory: AppState.directory
+            })
+        }, 12000);
+        if (resp.ok) {
+            const res = await resp.json().catch(() => ({}));
+            return !!(res && res.success !== false);
+        }
+    } catch (e) {
+        console.warn("Directory cloud save failed:", e);
+    }
+    return false;
+}
+
+async function fetchDirectoryFromCloud(options = {}) {
+    try {
+        const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl() + "?action=getDirectory&sheet=Directory&t=" + Date.now(), { method: 'GET' }, 12000);
+        if (!resp.ok) return false;
+        const result = await resp.json();
+        if (Array.isArray(result) && result.length > 0) {
+            AppState.directory = result;
+            ensureDirectoryOfficialsInitialized();
+            try {
+                localStorage.setItem('LTO_CPAO_DIRECTORY_2026', JSON.stringify(AppState.directory));
+            } catch (e) {}
+            if (!options.skipRender) {
+                renderDirectoryTable();
+            }
+            return true;
+        }
+        // If Cloud Directory is empty but this browser has a locally saved Directory, push it to Cloud
+        if (Array.isArray(result) && result.length === 0 && localStorage.getItem('LTO_CPAO_DIRECTORY_2026') && Array.isArray(AppState.directory) && AppState.directory.length > 0) {
+            await saveDirectoryToCloud();
+        }
+    } catch (e) {
+        console.warn("Directory cloud fetch failed:", e);
+    }
+    return false;
+}
+
+function saveDirectoryStorage(syncCloud = true) {
     ensureDirectoryOfficialsInitialized();
-    localStorage.setItem('LTO_CPAO_DIRECTORY_2026', JSON.stringify(AppState.directory));
+    try {
+        localStorage.setItem('LTO_CPAO_DIRECTORY_2026', JSON.stringify(AppState.directory));
+    } catch (e) {}
+    if (syncCloud) {
+        saveDirectoryToCloud().then((ok) => {
+            if (!ok) showToast("⚠️ Directory saved locally only — check Apps Script deployment.");
+        });
+    }
 }
 
 
@@ -7030,7 +7128,7 @@ function renderReportLogoPreviews() {
         if (url) {
             prevEl.innerHTML = `
                 <img src="${url}" class="h-10 w-auto object-contain bg-white p-1 rounded border border-slate-700" />
-                <button type="button" onclick="removeReportLogo(${num})" class="px-2 py-0.5 bg-rose-950 hover:bg-rose-900 text-rose-300 rounded text-[10px] font-bold">✕ Remove</button>
+                <button type="button" onclick="removeReportLogo(${num})" class="px-2 py-0.5 bg-rose-950 hover:bg-rose-900 text-rose-300 rounded text-[10px] font-bold"><svg class="w-3.5 h-3.5 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg> Remove</button>
             `;
         } else {
             prevEl.innerHTML = `<span class="text-[10px] text-slate-500 italic">No logo uploaded</span>`;
@@ -9598,6 +9696,26 @@ function saveTicketForm(e) {
         return;
     }
 
+    const reqChecks = [
+        { id: 'formPlatform', label: 'Platform' },
+        { id: 'formReferralNo', label: 'Referral / Ticket No.' },
+        { id: 'formDateReceived', label: 'Date Received' },
+        { id: 'formCategorySearch', label: 'Concern Category' },
+        { id: 'formTicketType', label: 'Type of Ticket' },
+        { id: 'formComplainantName', label: 'Name of Complainant' },
+        { id: 'formTicketDetails', label: 'Details of Ticket' },
+        { id: 'formResponseDetails', label: 'Details of Response' },
+        { id: 'formActionTaken', label: 'Action Taken' },
+        { id: 'formStatus', label: 'Status' }
+    ];
+    const missingLabels = reqChecks
+        .filter(c => !String(document.getElementById(c.id)?.value || '').trim())
+        .map(c => c.label);
+    if (missingLabels.length > 0) {
+        showSystemAlert("Required Fields Missing", "Please fill out all required fields (except Remarks):\n• " + missingLabels.join("\n• "), "⚠️");
+        return;
+    }
+
     const enforcedAdminNo = isEditing && AppState.tickets[idx]
         ? String(AppState.tickets[idx].adminNo || '').trim()
         : (currentUser.adminNo || deriveOperatorAdminNo(currentUser) || document.getElementById('formAdminNo').value.trim());
@@ -9846,11 +9964,24 @@ function getMyApprovalNotifications() {
 
 function toggleNotificationDropdown() {
     const dd = document.getElementById('notificationDropdown');
+    const bell = document.getElementById('btnNotificationBell');
     if (!dd) return;
     const willOpen = dd.classList.contains('hidden');
     if (willOpen) {
         renderNotificationBellUI();
+        dd.style.left = '';
+        dd.style.right = '';
         dd.classList.remove('hidden');
+        if (bell) {
+            const bellRect = bell.getBoundingClientRect();
+            const ddWidth = Math.min(384, window.innerWidth - 16);
+            const idealLeft = bellRect.right - ddWidth;
+            const clampedLeft = Math.max(8, Math.min(idealLeft, window.innerWidth - ddWidth - 8));
+            const offsetLeft = clampedLeft - bellRect.left;
+            dd.style.right = 'auto';
+            dd.style.left = offsetLeft + 'px';
+            dd.style.width = ddWidth + 'px';
+        }
     } else {
         dd.classList.add('hidden');
     }
@@ -11629,7 +11760,7 @@ function renderSnippets() {
             <div>
                 <div class="flex items-center justify-between mb-1.5">
                     <h4 class="font-bold text-xs text-sky-400 uppercase tracking-wider">${escapeHtml(s.title)}</h4>
-                    <button type="button" onclick="deleteSnippet(${idx})" class="text-slate-500 hover:text-rose-400 text-xs">✕</button>
+                    <button type="button" onclick="deleteSnippet(${idx})" class="text-slate-500 hover:text-rose-400 text-xs"><svg class="w-3.5 h-3.5 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
                 </div>
                 <p class="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed bg-slate-950/60 p-2.5 rounded border border-slate-800/80">${escapeHtml(s.text)}</p>
             </div>
@@ -11676,6 +11807,16 @@ function isWeekendDay(year, monthIndex, day) {
     return dow === 0 || dow === 6;
 }
 
+const DEFAULT_PH_FIXED_HOLIDAYS_MMDD = new Set([
+    '01-01', // New Year's Day
+    '04-09', // Araw ng Kagitingan
+    '05-01', // Labor Day
+    '06-12', // Independence Day
+    '11-30', // Bonifacio Day
+    '12-25', // Christmas Day
+    '12-30'  // Rizal Day
+]);
+
 function isDateNonWorking(isoStr) {
     if (!isoStr) return false;
     const parts = isoStr.split('-');
@@ -11683,9 +11824,10 @@ function isDateNonWorking(isoStr) {
     const y = parseInt(parts[0], 10);
     const m = parseInt(parts[1], 10) - 1;
     const d = parseInt(parts[2], 10);
-    const weekend = isWeekendDay(y, m, d);
+    const mmdd = parts[1] + '-' + parts[2];
+    const defaultNonWorking = isWeekendDay(y, m, d) || DEFAULT_PH_FIXED_HOLIDAYS_MMDD.has(mmdd);
     const manuallyToggled = (AppState.toggledOffDates || []).includes(isoStr);
-    return weekend ? !manuallyToggled : manuallyToggled;
+    return defaultNonWorking ? !manuallyToggled : manuallyToggled;
 }
 
 function addWorkingDays(startDateStr, daysToAdd) {
@@ -11776,7 +11918,7 @@ function renderSavedOffDatesSummary() {
     container.innerHTML = list.map(iso => `
         <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-amber-300">
             ${escapeHtml(isoToMMDDYYYY(iso))}
-            ${canEdit ? `<button type="button" onclick="toggleCalendarOffDate('${iso}')" class="off-date-remove-btn text-rose-400 hover:text-rose-200 font-bold">✕</button>` : ''}
+            ${canEdit ? `<button type="button" onclick="toggleCalendarOffDate('${iso}')" class="off-date-remove-btn text-rose-400 hover:text-rose-200 font-bold"><svg class="w-3.5 h-3.5 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>` : ''}
         </span>
     `).join('');
 }
@@ -12138,7 +12280,7 @@ function renderEndorseAttachmentsList() {
                 <div class="flex items-center gap-1 shrink-0">
                     <button type="button" onclick="moveEndorseAttachment(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="px-1.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 rounded text-[10px] font-bold" title="Move Up">▲</button>
                     <button type="button" onclick="moveEndorseAttachment(${idx}, 1)" ${idx === endorseAttachments.length - 1 ? 'disabled' : ''} class="px-1.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 rounded text-[10px] font-bold" title="Move Down">▼</button>
-                    <button type="button" onclick="removeEndorseAttachment(${idx})" class="px-2 py-1 bg-rose-950 hover:bg-rose-900 text-rose-300 rounded text-[10px] font-bold" title="Remove">✕</button>
+                    <button type="button" onclick="removeEndorseAttachment(${idx})" class="px-2 py-1 bg-rose-950 hover:bg-rose-900 text-rose-300 rounded text-[10px] font-bold" title="Remove"><svg class="w-3.5 h-3.5 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
                 </div>
             </div>
         `;
@@ -12876,7 +13018,10 @@ async function openPortableSearchWindow() {
       <div class="ps-title">📌 ${escapeHtml(sysName)} — Portable Search ${isPiP ? '(Always on Top)' : ''}</div>
       <div id="portableSearchCount" class="ps-count"></div>
     </div>
-    <button type="button" id="portableSyncBtn" class="ps-btn">🔄 Sync</button>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button type="button" id="portableSyncBtn" class="ps-btn">🔄 Sync</button>
+      <button type="button" id="portableCloseBtn" class="ps-btn" title="Close Portable Search">✕</button>
+    </div>
   </div>
   <div class="ps-controls">
     <input type="text" id="portableSearchInput" class="ps-input" placeholder="Search ticket #, name, category, details, reply..." autofocus />
@@ -12902,6 +13047,16 @@ async function openPortableSearchWindow() {
         setTimeout(() => { try { inp.focus(); } catch (e) {} }, 80);
     }
     if (sel) sel.addEventListener('change', refresh);
+    const closeBtn = doc.getElementById('portableCloseBtn');
+    if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+            lastPortableSearchClosedAt = Date.now();
+            try { win.close(); } catch (e) {}
+        });
+    }
+    try {
+        win.addEventListener('pagehide', () => { lastPortableSearchClosedAt = Date.now(); });
+    } catch (e) {}
     if (syncBtn) {
         syncBtn.addEventListener('click', async () => {
             syncBtn.textContent = '⏳ Syncing...';
@@ -12925,6 +13080,7 @@ function openQuickSearchModal() {
 }
 
 function closeQuickSearchModal() {
+    lastPortableSearchClosedAt = Date.now();
     const modal = document.getElementById('quickSearchModal');
     if (modal) modal.classList.remove('active');
 }

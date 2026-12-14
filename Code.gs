@@ -177,6 +177,9 @@ function doGet(e) {
     if (action === "getOffDates") {
       return jsonResponse(getJsonStoreHandler("OffDates", []));
     }
+    if (action === "getDirectory") {
+      return jsonResponse(getDirectoryHandler(sheetName === "2027" ? "Directory" : (sheetName || "Directory")));
+    }
     return jsonResponse({ success: false, error: "Unknown action: " + action });
   } catch (err) {
     return jsonResponse({ success: false, error: err && err.message ? err.message : String(err) });
@@ -221,6 +224,9 @@ function doPost(e) {
     }
     if (action === "saveOffDates") {
       return jsonResponse(saveJsonStoreHandler("OffDates", body.offDates || body.dates || []));
+    }
+    if (action === "saveDirectory") {
+      return jsonResponse(saveDirectoryHandler(sheetName === "2027" ? "Directory" : (sheetName || "Directory"), body.directory || body.data || [], true));
     }
     if (action === "requestPasswordOtp") {
       return jsonResponse(requestPasswordOtpHandler(sheetName === "2027" ? "Users" : (sheetName || "Users"), body));
@@ -1641,4 +1647,116 @@ function verifyOtpResetPasswordHandler(sheetName, body) {
   cache.remove(cacheKey);
 
   return { ok: true, success: true };
+}
+
+
+const DIRECTORY_TABLE_HEADERS = [
+  "code", "office", "chief", "position", "address", "number", "email", "officialsJson"
+];
+
+function getDirectoryHandler(sheetName) {
+  const name = sheetName || "Directory";
+  const sheet = getOrCreateSheet(name, DIRECTORY_TABLE_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+
+  const numCols = Math.max(DIRECTORY_TABLE_HEADERS.length, sheet.getLastColumn());
+  const data = sheet.getRange(1, 1, lastRow, numCols).getValues();
+  const a1 = String(data[0][0] || "").trim().toUpperCase();
+  if (a1 === "JSON_DATA") {
+    const joined = data.slice(1).map(r => String(r[0] || "")).join("").trim();
+    if (joined && joined.startsWith("[")) {
+      try {
+        const legacyArr = JSON.parse(joined);
+        if (Array.isArray(legacyArr)) {
+          try { saveDirectoryHandler(name, legacyArr, false); } catch (e) {}
+          return legacyArr;
+        }
+      } catch (e) {}
+    }
+    return [];
+  }
+
+  const headers = data[0].map(h => String(h || "").trim());
+  const colIdx = {};
+  headers.forEach((h, idx) => { if (h) colIdx[h] = idx; });
+
+  const list = [];
+  for (let r = 1; r < data.length; r++) {
+    const row = data[r];
+    const code = String(colIdx.code !== undefined ? row[colIdx.code] : row[0] || "").trim();
+    const office = String(colIdx.office !== undefined ? row[colIdx.office] : row[1] || "").trim();
+    if (!code && !office) continue;
+
+    let officials = [];
+    const rawOff = String(colIdx.officialsJson !== undefined ? row[colIdx.officialsJson] : (row[7] || "")).trim();
+    if (rawOff && rawOff.startsWith("[")) {
+      try { officials = JSON.parse(rawOff); } catch (e) { officials = []; }
+    }
+
+    list.push({
+      code: code,
+      office: office,
+      chief: String(colIdx.chief !== undefined ? row[colIdx.chief] : row[2] || "").trim(),
+      position: String(colIdx.position !== undefined ? row[colIdx.position] : row[3] || "").trim(),
+      address: String(colIdx.address !== undefined ? row[colIdx.address] : row[4] || "").trim(),
+      number: String(colIdx.number !== undefined ? row[colIdx.number] : row[5] || "").trim(),
+      email: String(colIdx.email !== undefined ? row[colIdx.email] : row[6] || "").trim(),
+      officials: Array.isArray(officials) ? officials : []
+    });
+  }
+  return list;
+}
+
+function saveDirectoryHandler(sheetName, dirList, callerHoldsLock) {
+  const name = sheetName || "Directory";
+  const list = Array.isArray(dirList) ? dirList : [];
+  const lock = callerHoldsLock ? null : LockService.getScriptLock();
+  const gotLock = lock ? lock.tryLock(5000) : false;
+  try {
+    const sheet = getOrCreateSheet(name, DIRECTORY_TABLE_HEADERS);
+    const numCols = DIRECTORY_TABLE_HEADERS.length;
+    const oldLastRow = sheet.getLastRow();
+    const oldLastCol = Math.max(1, sheet.getLastColumn());
+
+    let headersMatch = false;
+    if (oldLastRow >= 1 && oldLastCol >= numCols) {
+      const curHdr = sheet.getRange(1, 1, 1, numCols).getValues()[0].map(h => String(h || "").trim());
+      headersMatch = DIRECTORY_TABLE_HEADERS.every((h, idx) => curHdr[idx] === h);
+    }
+    if (!headersMatch) {
+      sheet.clearContents();
+      sheet.getRange(1, 1, 1, numCols).setValues([DIRECTORY_TABLE_HEADERS]);
+      sheet.getRange(1, 1, 1, numCols).setFontWeight("bold");
+      try { sheet.setFrozenRows(1); } catch (e) {}
+    } else if (oldLastCol > numCols) {
+      sheet.getRange(1, numCols + 1, Math.max(1, oldLastRow), oldLastCol - numCols).clearContent();
+    }
+
+    const rows = list.map(d => [
+      String(d.code || "").trim(),
+      String(d.office || "").trim(),
+      String(d.chief || "").trim(),
+      String(d.position || "").trim(),
+      String(d.address || "").trim(),
+      String(d.number || "").trim(),
+      String(d.email || "").trim(),
+      JSON.stringify(Array.isArray(d.officials) ? d.officials : [])
+    ]);
+
+    if (rows.length > 0) {
+      sheet.getRange(2, 1, rows.length, numCols).setNumberFormat("@");
+      sheet.getRange(2, 1, rows.length, numCols).setValues(rows);
+      if (oldLastRow > rows.length + 1) {
+        sheet.getRange(rows.length + 2, 1, oldLastRow - (rows.length + 1), numCols).clearContent();
+      }
+    } else if (oldLastRow > 1) {
+      sheet.getRange(2, 1, oldLastRow - 1, numCols).clearContent();
+    }
+    return { success: true, count: rows.length };
+  } finally {
+    if (gotLock && lock) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
 }

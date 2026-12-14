@@ -3,8 +3,16 @@
 :root {
     --bg-main: #020617;
     --bg-panel: rgba(15, 23, 42, 0.85);
+    --bg-surface: #0f172a;
+    --bg-surface-alt: #1e293b;
+    --bg-footer: rgba(2, 6, 23, 0.96);
     --border-panel: rgba(51, 65, 85, 0.7);
     --text-main: #f8fafc;
+    --text-muted: #cbd5e1;
+    --scrollbar-track: #0f172a;
+    --scrollbar-thumb: #334155;
+    --scrollbar-thumb-hover: #475569;
+    color-scheme: dark;
 }
 
 body {
@@ -16,10 +24,18 @@ body {
 body.light-mode {
     --bg-main: #f1f5f9;
     --bg-panel: rgba(255, 255, 255, 0.95);
+    --bg-surface: #ffffff;
+    --bg-surface-alt: #e2e8f0;
+    --bg-footer: rgba(248, 250, 252, 0.97);
     --border-panel: #cbd5e1;
     --text-main: #0f172a;
-    background-color: #f1f5f9;
-    color: #0f172a;
+    --text-muted: #334155;
+    --scrollbar-track: #e2e8f0;
+    --scrollbar-thumb: #94a3b8;
+    --scrollbar-thumb-hover: #64748b;
+    color-scheme: light;
+    background-color: var(--bg-main);
+    color: var(--text-main);
 }
 
 body.light-mode .glass-panel {
@@ -121,16 +137,17 @@ body.light-mode .glass-panel {
 
 .report-a4-page {
     width: 100%;
-    max-width: 900px;
+    max-width: min(900px, 100%);
     margin: 0 auto;
     background: #ffffff;
     color: #0f172a;
     border-radius: 12px;
-    padding: 24px 28px;
+    padding: clamp(12px, 3vw, 24px) clamp(12px, 3.5vw, 28px);
     display: flex;
     flex-direction: column;
     gap: 16px;
     box-shadow: 0 10px 30px rgba(2, 6, 23, 0.25);
+    overflow-x: auto;
 }
 
 .report-first-page {
@@ -611,4 +628,60 @@ body.light-mode button[onclick="openLogoutModal()"] {
     background: #ffe4e6 !important;
     color: #be123c !important;
     border-color: #fda4af !important;
+}
+
+
+/* === QA P0-P3 CSS Variable Bindings, Scrollbars & Contrast === */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+*::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+*::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+    border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+    border: 2px solid var(--scrollbar-track);
+}
+*::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+}
+*::-webkit-scrollbar-corner {
+    background: var(--scrollbar-track);
+}
+
+.data-table th {
+    z-index: 10;
+}
+
+#logsPaginationBar {
+    background-color: var(--bg-footer) !important;
+    color: var(--text-main) !important;
+    border-color: var(--border-panel) !important;
+}
+
+nav[role="tablist"] button,
+header nav button {
+    background-color: transparent !important;
+}
+
+body.light-mode .bg-slate-950\/95,
+body.light-mode .bg-slate-950\/85 {
+    background-color: var(--bg-footer) !important;
+    color: var(--text-main) !important;
+}
+
+#viewFollowups .text-slate-400 {
+    color: var(--text-muted);
+}
+
+.table-sticky-scroll {
+    overflow-x: auto;
+    scrollbar-gutter: stable;
 }
