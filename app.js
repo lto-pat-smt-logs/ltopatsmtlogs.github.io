@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261214v144";
+const APP_BUILD_VERSION = "20261214v145";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3418,10 +3418,11 @@ async function pollRealtimeUpdates(forceImmediate = false) {
     isPollingRealtime = true;
     realtimePollCycleCount++;
     try {
-        const shouldCheckSettings = true;
+        const shouldCheckSettings = forceImmediate || (realtimePollCycleCount % 2 === 1);
+        const shouldCheckUsers = forceImmediate || (realtimePollCycleCount % 4 === 1);
         const logsPromise = fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 10000);
         const settingsPromise = shouldCheckSettings ? syncSharedCloudSettingsQuietly() : Promise.resolve(false);
-        const usersPromise = shouldCheckSettings ? fetchUsersFromCloud().then(() => checkScheduledPortalAssignment()) : Promise.resolve();
+        const usersPromise = shouldCheckUsers ? fetchUsersFromCloud().then(() => checkScheduledPortalAssignment()) : Promise.resolve();
 
         const [logsResp, sheetChanged] = await Promise.all([logsPromise, settingsPromise, usersPromise]);
         if (sheetChanged) {
@@ -3920,11 +3921,13 @@ async function fetchAllCloudData() {
         if (hasPendingSettingsSync()) {
             await saveAllSettingsToCloud(true, { skipUiRefresh: true });
         }
-        await fetchSettingsFromCloud({ skipRender: true }).finally(tickManualPct);
-        await fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct);
-        const logsOk = await fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct);
-        await fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct);
-        await fetchDirectoryFromCloud({ skipRender: true });
+        const [, , logsOk] = await Promise.all([
+            fetchSettingsFromCloud({ skipRender: true }).finally(tickManualPct),
+            fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct),
+            fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct),
+            fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct),
+            fetchDirectoryFromCloud({ skipRender: true })
+        ]);
         applyThemeMode(getCurrentColorMode());
     applySystemBranding();
         checkScheduledPortalAssignment();
