@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261214v143";
+const APP_BUILD_VERSION = "20261214v144";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3035,7 +3035,7 @@ function savePendingSyncQueue(queue) {
     updateSyncStatusBadge();
 }
 
-function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx) {
+function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx, scheduleRetry = true) {
     const queue = loadPendingSyncQueue();
     const clientKey = `${String(ticketObj.referralNo || '').trim().toLowerCase()}|${String(ticketObj.dateReceived || '').trim()}|${String(ticketObj.complainantName || '').trim().toLowerCase()}`;
     const existingIdx = queue.findIndex(item => item.clientKey === clientKey);
@@ -3052,10 +3052,10 @@ function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx) {
         queue.push(entry);
     }
     savePendingSyncQueue(queue);
-    if (typeof window !== 'undefined') {
+    if (scheduleRetry && typeof window !== 'undefined') {
         if (window.__ltoQueueRetryTimer) clearTimeout(window.__ltoQueueRetryTimer);
         window.__ltoQueueRetryTimer = setTimeout(() => {
-            if (navigator.onLine !== false && !isFlushingSyncQueue && !isSavingTicket && loadPendingSyncQueue().length > 0) {
+            if (navigator.onLine !== false && !isFlushingSyncQueue && !isSavingTicket && activeCloudWriteCount === 0 && loadPendingSyncQueue().length > 0) {
                 flushPendingSyncQueue(true);
             }
         }, 2500);
@@ -3136,7 +3136,7 @@ function mergeQueuedTicketsIntoList(ticketList) {
 }
 
 async function flushPendingSyncQueue(silent = true) {
-    if (isFlushingSyncQueue || isSavingTicket) return;
+    if (isFlushingSyncQueue || isSavingTicket || activeCloudWriteCount > 0) return;
     if (hasPendingSettingsSync()) {
         if (isSuperAdmin() || isAdminTL() || canUserAccessSettings()) {
             saveAllSettingsToCloud(true);
@@ -3551,7 +3551,7 @@ function setupSessionAndIdleGuards() {
     window.addEventListener('beforeunload', (e) => {
         persistLocalSettingsCache();
         saveOffDatesStorage(false);
-        if (settingsHasUnsavedChanges) {
+        if (settingsHasUnsavedChanges || loadPendingSyncQueue().length > 0 || activeCloudWriteCount > 0 || isFlushingSyncQueue || isSavingTicket) {
             e.preventDefault();
             e.returnValue = '';
         }
@@ -10674,6 +10674,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
         }
 
         lastTicketModalDraft = null;
+        enqueuePendingTicketSync(newTicket, isEditing, targetRowIdx, false);
         saveStorage();
         renderTable();
         updateKPIs();
