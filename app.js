@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261214v139";
+const APP_BUILD_VERSION = "20261214v141";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3391,7 +3391,7 @@ function computeTicketsFingerprint(list) {
         const t = list[i];
         const peId = t.extraData && t.extraData.pendingEdit ? t.extraData.pendingEdit.id : '';
         const decId = t.extraData && t.extraData.lastEditDecision ? t.extraData.lastEditDecision.id : '';
-        fp += `|${t.adminNo || ''};${t.platform || ''};${t.referralNo || ''};${t.dateReceived || ''};${t.status || ''};${t.category || ''};${t.actionTaken || ''};${t.is24Hours ? 1 : 0};${peId};${decId}`;
+        fp += `|${t.adminNo || ''};${t.platform || ''};${t.referralNo || ''};${t.dateReceived || ''};${t.status || ''};${t.category || ''};${t.ticketType || ''};${t.complainantName || ''};${t.ticketDetails || ''};${t.responseDetails || ''};${t.actionTaken || ''};${t.remarks || ''};${t.is24Hours ? 1 : 0};${peId};${decId}`;
     }
     return fp;
 }
@@ -3446,6 +3446,7 @@ async function pollRealtimeUpdates(forceImmediate = false) {
                 saveStorage();
                 populateDropdowns();
                 checkIncomingNotificationsPopup();
+                renderPendingEditApprovalsPanel();
                 renderTable();
                 updateKPIs();
                 render24HourReminderBanner();
@@ -3457,6 +3458,11 @@ async function pollRealtimeUpdates(forceImmediate = false) {
                 if (document.getElementById('viewAccomplishment')?.style.display !== 'none') {
                     generateAccomplishmentReport();
                 }
+            }
+            const activeSearchQ = String(document.getElementById('searchInput')?.value || '').trim();
+            if (activeSearchQ.length >= 3 && (forceImmediate || realtimePollCycleCount % 2 === 0)) {
+                globalSearchMemo.delete(activeSearchQ.toLowerCase());
+                runAutoGlobalSearch(activeSearchQ);
             }
             const remQueue = loadPendingSyncQueue().length;
             updateSyncStatusBadge(remQueue > 0 ? "queued" : "synced");
@@ -4171,9 +4177,12 @@ function dedupeTicketList(list) {
 function mergePreservedGlobalRows(nextList, preservedRows) {
     const out = dedupeTicketList(nextList);
     if (!preservedRows || !preservedRows.length) return out;
+    const activeSheet = String(typeof getActiveLogsWorksheetName === 'function' ? getActiveLogsWorksheetName() : '').trim().toLowerCase();
     const baseKeys = new Set();
     out.forEach(t => getTicketIdentityKeys(t).forEach(k => baseKeys.add(k)));
     preservedRows.forEach(gr => {
+        const grSheet = String(gr && gr._sheetName ? gr._sheetName : '').trim().toLowerCase();
+        if (activeSheet && grSheet && grSheet === activeSheet) return;
         const gKeys = getTicketIdentityKeys(gr);
         if (!gKeys.some(k => baseKeys.has(k))) {
             out.push(gr);
@@ -4212,7 +4221,7 @@ function debouncedRenderTable() {
     if (qTrim.length >= 3 && navigator.onLine !== false) {
         const memoKey = qTrim.toLowerCase();
         const cached = globalSearchMemo.get(memoKey);
-        if (cached && (Date.now() - cached.ts) < 60000) {
+        if (cached && (Date.now() - cached.ts) < 15000) {
             applyGlobalSearchResultsToTickets(cached.results, cached.truncated);
             return;
         }
@@ -4712,7 +4721,9 @@ function computeSettingsSyncSignature(s) {
         pauseLogsLogging: !!s.pauseLogsLogging,
             logsWorksheetName: String(s.integrations?.logsWorksheetName || "").trim(),
             yearlySpreadsheets: s.integrations?.yearlySpreadsheets || {},
-            systemName: String(s.preferences?.systemName || "").trim()
+            systemName: String(s.preferences?.systemName || "").trim(),
+            pendingEditIds: Array.isArray(s.pendingTicketEdits) ? s.pendingTicketEdits.map(x => x && x.id).filter(Boolean) : [],
+            decisionNotifIds: Array.isArray(s.editApprovalNotifications) ? s.editApprovalNotifications.map(x => x && x.id).filter(Boolean) : []
         });
     } catch (e) {
         return "";
@@ -4998,6 +5009,7 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
 }
 
 async function fetchFromGoogleSheets(options = {}) {
+    if (typeof globalSearchMemo !== 'undefined') globalSearchMemo.clear();
     const targetSheet = getActiveLogsWorksheetName();
     try {
         let response = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(targetSheet)}&t=${Date.now()}`, { method: 'GET' }, 14000);
@@ -10774,6 +10786,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
 }
 
 async function deleteTicket(idx) {
+    if (typeof globalSearchMemo !== 'undefined') globalSearchMemo.clear();
     const t = AppState.tickets[idx];
     if (!t) return;
     if (!canDeleteTicket(t)) {
