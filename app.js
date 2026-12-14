@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261214v145";
+const APP_BUILD_VERSION = "20261214v146";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -1081,7 +1081,11 @@ function cancelEnhancedSettingsChanges() {
 function updateSyncStatusBadge(state = "synced", customLabel = "") {
     const badge = document.getElementById("syncStatusBadge");
     if (!badge) return;
+    if (typeof isManualCloudSyncing !== "undefined" && isManualCloudSyncing && !customLabel && state !== "error") {
+        return;
+    }
     const queueLen = loadPendingSyncQueue().length;
+    const settingsQueued = typeof hasPendingSettingsSync === "function" ? hasPendingSettingsSync() : false;
 
     if (state === "syncing") {
         badge.className = "px-2.5 py-1.5 rounded-lg bg-slate-950 border border-sky-700/60 text-[11px] font-semibold text-sky-300";
@@ -1089,7 +1093,7 @@ function updateSyncStatusBadge(state = "synced", customLabel = "") {
         return;
     }
 
-    if (queueLen > 0 || state === "queued") {
+    if (queueLen > 0 || state === "queued" || settingsQueued) {
         badge.className = "px-2.5 py-1.5 rounded-lg bg-slate-950 border border-amber-600/60 text-[11px] font-semibold text-amber-300";
         const defaultQueueLabel = queueLen > 0 ? `⏳ Cloud: Queued (${queueLen})` : "⏳ Cloud: Settings Queued";
         badge.textContent = customLabel || defaultQueueLabel;
@@ -3900,9 +3904,11 @@ async function fetchAllCloudData() {
     isManualCloudSyncing = true;
     const syncStartedAt = performance.now();
     const syncBtn = document.getElementById('btnSyncNow');
-    const originalBtnHtml = syncBtn ? syncBtn.innerHTML : '';
+    const originalBtnHtml = (syncBtn && syncBtn.innerHTML && !syncBtn.innerHTML.includes('Syncing'))
+        ? syncBtn.innerHTML
+        : '<span>🔄</span> <span>Sync Now</span>';
     let manualDone = 0;
-    const manualTotal = 4;
+    const manualTotal = 5;
     const tickManualPct = () => {
         manualDone++;
         const pct = Math.min(99, Math.round((manualDone / manualTotal) * 100));
@@ -3915,21 +3921,27 @@ async function fetchAllCloudData() {
     }
     updateSyncStatusBadge("syncing", "🔄 Cloud: Syncing... 0%");
     try {
-        if (loadPendingSyncQueue().length > 0) {
+        if (typeof ticketCloudWriteChain !== 'undefined' && ticketCloudWriteChain && typeof ticketCloudWriteChain.then === 'function') {
+            await Promise.race([
+                ticketCloudWriteChain.catch(() => {}),
+                new Promise(r => setTimeout(r, 8000))
+            ]);
+        }
+        if (loadPendingSyncQueue().length > 0 && !isFlushingSyncQueue) {
             await flushPendingSyncQueue(false);
         }
         if (hasPendingSettingsSync()) {
             await saveAllSettingsToCloud(true, { skipUiRefresh: true });
         }
         const [, , logsOk] = await Promise.all([
-            fetchSettingsFromCloud({ skipRender: true }).finally(tickManualPct),
-            fetchUsersFromCloud({ skipRender: true }).finally(tickManualPct),
-            fetchFromGoogleSheets({ skipRender: true }).finally(tickManualPct),
-            fetchOffDatesFromCloud({ skipRender: true }).finally(tickManualPct),
-            fetchDirectoryFromCloud({ skipRender: true })
+            fetchSettingsFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
+            fetchUsersFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
+            fetchFromGoogleSheets({ skipRender: true }).catch(() => false).finally(tickManualPct),
+            fetchOffDatesFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
+            fetchDirectoryFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct)
         ]);
         applyThemeMode(getCurrentColorMode());
-    applySystemBranding();
+        applySystemBranding();
         checkScheduledPortalAssignment();
         loadReportConfigToUI();
         populateEnhancedSettingsUI();
@@ -3944,11 +3956,12 @@ async function fetchAllCloudData() {
         renderCalcCalendar();
         renderSavedOffDatesSummary();
         render24HourReminderBanner();
-    renderEndorsementOverdueBanner();
-    updateFollowupsBadgeAndView();
+        renderEndorsementOverdueBanner();
+        updateFollowupsBadgeAndView();
         checkIncomingNotificationsPopup();
         renderNotificationBellUI();
         updateUIPrivileges();
+        isManualCloudSyncing = false;
         const hasQueued = loadPendingSyncQueue().length > 0 || hasPendingSettingsSync();
         updateSyncStatusBadge(hasQueued ? "queued" : (logsOk === false ? "error" : "synced"));
         const elapsedSec = ((performance.now() - syncStartedAt) / 1000).toFixed(1);
@@ -3963,6 +3976,11 @@ async function fetchAllCloudData() {
         } else {
             showToast("⚠️ Cloud sync completed with warnings. Please check connection.");
         }
+    } catch (err) {
+        console.error("Manual Sync Now failed:", err);
+        isManualCloudSyncing = false;
+        updateSyncStatusBadge("error");
+        showToast("⚠️ Sync failed. Please check your internet connection and try again.");
     } finally {
         isManualCloudSyncing = false;
         if (syncBtn) {
