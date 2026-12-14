@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261214v135";
+const APP_BUILD_VERSION = "20261214v136";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3396,10 +3396,10 @@ function computeTicketsFingerprint(list) {
     return fp;
 }
 
-async function pollRealtimeUpdates() {
-    if (document.hidden) return;
+async function pollRealtimeUpdates(forceImmediate = false) {
+    if (document.hidden && !forceImmediate) return;
     if (isSavingTicket || activeCloudWriteCount > 0 || isFlushingSyncQueue || isPollingRealtime || isManualCloudSyncing) return;
-    if (Date.now() - lastCloudWriteAt < 3000) return;
+    if (!forceImmediate && Date.now() - lastCloudWriteAt < 2000) return;
 
     const ticketModalOpen = document.getElementById('ticketModal')?.style.display === 'flex';
     const userModalOpen = document.getElementById('userModal')?.style.display === 'flex';
@@ -3830,7 +3830,7 @@ async function initSystem() {
 
     checkAndApplyRemoteBuildUpdate();
     setInterval(checkAndApplyRemoteBuildUpdate, 45000);
-    const pollMs = Math.max(8000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 8, 10) || 8) * 1000);
+    const pollMs = Math.max(4000, (parseInt(AppState.settings?.preferences?.autoRefreshSeconds || 5, 10) || 5) * 1000);
     setInterval(pollRealtimeUpdates, pollMs);
     setInterval(() => {
         if (document.hidden) syncSharedCloudSettingsQuietly().catch(() => {});
@@ -3859,12 +3859,17 @@ async function initSystem() {
     window.addEventListener('focus', () => {
         checkAndApplyRemoteBuildUpdate();
         realtimePollCycleCount = 0;
-        pollRealtimeUpdates();
+        pollRealtimeUpdates(true);
     });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             realtimePollCycleCount = 0;
-            pollRealtimeUpdates();
+            pollRealtimeUpdates(true);
+        }
+    });
+    window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'LTO_REALTIME_SYNC_PING_V1') {
+            pollRealtimeUpdates(true);
         }
     });
 }
@@ -10247,6 +10252,29 @@ function renderNotificationBellUI() {
     }
 }
 
+function isPendingEditAlreadyDecided(pe) {
+    if (!pe || !pe.id) return false;
+    const reqAt = pe.requestedAt ? new Date(pe.requestedAt).getTime() : 0;
+    const peRef = String(pe.referralNo || '').trim().toLowerCase();
+    const notifs = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
+    for (let i = 0; i < notifs.length; i++) {
+        const n = notifs[i];
+        if (!n) continue;
+        if (n.reqId && n.reqId === pe.id) return true;
+        const nRef = String(n.referralNo || '').trim().toLowerCase();
+        const decAt = n.decidedAt ? new Date(n.decidedAt).getTime() : 0;
+        if (peRef && nRef === peRef && (!reqAt || !decAt || decAt >= reqAt)) return true;
+    }
+    const matchingTicket = (AppState.tickets || []).find(t =>
+        t && ((pe.rowIndex && Number(t.rowIndex) === Number(pe.rowIndex)) || (pe.ticketKey && getTicketApprovalKey(t) === pe.ticketKey))
+    );
+    if (matchingTicket && matchingTicket.extraData && matchingTicket.extraData.lastEditDecision && !matchingTicket.extraData.pendingEdit) {
+        const decAt = matchingTicket.extraData.lastEditDecision.decidedAt ? new Date(matchingTicket.extraData.lastEditDecision.decidedAt).getTime() : 0;
+        if (!reqAt || !decAt || decAt >= reqAt) return true;
+    }
+    return false;
+}
+
 function getPendingTicketEditsList() {
     if (!Array.isArray(AppState.settings.pendingTicketEdits)) {
         AppState.settings.pendingTicketEdits = [];
@@ -10257,7 +10285,7 @@ function getPendingTicketEditsList() {
 
     (AppState.tickets || []).forEach(t => {
         const pe = t && t.extraData && t.extraData.pendingEdit;
-        if (pe && pe.id) {
+        if (pe && pe.id && !isPendingEditAlreadyDecided(pe)) {
             seenIds.add(pe.id);
             if (pe.ticketKey) seenKeys.add(pe.ticketKey);
             merged.push(pe);
@@ -10265,7 +10293,7 @@ function getPendingTicketEditsList() {
     });
 
     AppState.settings.pendingTicketEdits.forEach(pe => {
-        if (pe && pe.id && !seenIds.has(pe.id) && (!pe.ticketKey || !seenKeys.has(pe.ticketKey))) {
+        if (pe && pe.id && !seenIds.has(pe.id) && (!pe.ticketKey || !seenKeys.has(pe.ticketKey)) && !isPendingEditAlreadyDecided(pe)) {
             seenIds.add(pe.id);
             if (pe.ticketKey) seenKeys.add(pe.ticketKey);
             merged.push(pe);
@@ -10399,6 +10427,7 @@ async function approvePendingTicketEdit(reqId) {
 
     const decisionObj = {
         id: 'NOTIF_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        reqId: reqId,
         targetUsername: req.requestedByUsername || '',
         targetAdminNo: req.requestedByAdminNo || '',
         referralNo: req.referralNo || (req.proposedTicket && req.proposedTicket.referralNo) || '',
@@ -10422,17 +10451,18 @@ async function approvePendingTicketEdit(reqId) {
         extraData: cleanExtra
     };
 
-    AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r.id !== reqId);
+    AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r && r.id !== reqId && (!req.ticketKey || r.ticketKey !== req.ticketKey));
     const notifList = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
     notifList.push(decisionObj);
     AppState.settings.editApprovalNotifications = notifList.slice(-100);
-    await saveAllSettingsToCloud(true);
 
     if (targetIdx >= 0) {
         await commitTicketSubmission(approvedTicket, true, targetIdx, true);
     } else {
         await commitTicketSubmission(approvedTicket, false, -1, true);
     }
+    await saveAllSettingsToCloud(true);
+    try { localStorage.setItem('LTO_REALTIME_SYNC_PING_V1', String(Date.now())); } catch (e) {}
     renderPendingEditApprovalsPanel();
     renderTable();
     showToast(`Approved edit for Ticket #${approvedTicket.referralNo || ''}.`);
@@ -10459,6 +10489,7 @@ function rejectPendingTicketEdit(reqId) {
 
             const decisionObj = {
                 id: 'NOTIF_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                reqId: reqId,
                 targetUsername: req.requestedByUsername || '',
                 targetAdminNo: req.requestedByAdminNo || '',
                 referralNo: req.referralNo || '',
@@ -10468,7 +10499,7 @@ function rejectPendingTicketEdit(reqId) {
                 read: false
             };
 
-            AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r.id !== reqId);
+            AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r && r.id !== reqId && (!req.ticketKey || r.ticketKey !== req.ticketKey));
             const notifList = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
             notifList.push(decisionObj);
             AppState.settings.editApprovalNotifications = notifList.slice(-100);
