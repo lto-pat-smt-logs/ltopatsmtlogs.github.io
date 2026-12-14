@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261214v141";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
+const APP_BUILD_VERSION = "20261214v143";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3052,6 +3052,14 @@ function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx) {
         queue.push(entry);
     }
     savePendingSyncQueue(queue);
+    if (typeof window !== 'undefined') {
+        if (window.__ltoQueueRetryTimer) clearTimeout(window.__ltoQueueRetryTimer);
+        window.__ltoQueueRetryTimer = setTimeout(() => {
+            if (navigator.onLine !== false && !isFlushingSyncQueue && !isSavingTicket && loadPendingSyncQueue().length > 0) {
+                flushPendingSyncQueue(true);
+            }
+        }, 2500);
+    }
 }
 
 function removePendingTicketSync(clientKey) {
@@ -3131,7 +3139,7 @@ async function flushPendingSyncQueue(silent = true) {
     if (isFlushingSyncQueue || isSavingTicket) return;
     if (hasPendingSettingsSync()) {
         if (isSuperAdmin() || isAdminTL() || canUserAccessSettings()) {
-            await saveAllSettingsToCloud(true);
+            saveAllSettingsToCloud(true);
         } else {
             setPendingSettingsSync(false);
         }
@@ -3422,7 +3430,11 @@ async function pollRealtimeUpdates(forceImmediate = false) {
         }
         if (!logsResp.ok) return;
         const logsResult = await logsResp.json();
-        if (isSavingTicket || loadPendingSyncQueue().length > 0) return;
+        if (isSavingTicket) return;
+        if (loadPendingSyncQueue().length > 0) {
+            await flushPendingSyncQueue(true);
+            if (loadPendingSyncQueue().length > 0) return;
+        }
 
         if (Array.isArray(logsResult)) {
             const validRows = logsResult.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
@@ -10816,7 +10828,7 @@ async function deleteTicket(idx) {
                 headers: { "Content-Type": "text/plain;charset=utf-8" },
                 body: JSON.stringify({
                     action: "deleteLog",
-                    sheet: getActiveLogsWorksheetName(),
+                    sheet: (t._sheetName && String(t._sheetName).trim()) ? String(t._sheetName).trim() : getActiveLogsWorksheetName(),
                     rowIndex: targetRowIdx,
                     row: targetRowIdx,
                     referralNo: t.referralNo || "",
@@ -10833,6 +10845,8 @@ async function deleteTicket(idx) {
             if (errMsg) {
                 throw new Error(errMsg);
             }
+            if (typeof globalSearchMemo !== 'undefined') globalSearchMemo.clear();
+            if (typeof notifyLocalTicketSyncPing === 'function') notifyLocalTicketSyncPing();
             updateSyncStatusBadge(loadPendingSyncQueue().length > 0 ? "queued" : "synced");
             showToast("Ticket deleted and synced to Google Sheets.");
             showCloudSyncSuccessBanner("Cloud Sync Successful", `Ticket #${t.referralNo || ''} deleted from Google Sheets.`);
