@@ -172,7 +172,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const tid = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
         try {
-            return await fetch(url, { ...opts, mode: 'cors', cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
+            return await fetch(url, { ...opts, mode: 'cors', credentials: 'omit', cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
         } finally {
             if (tid) clearTimeout(tid);
         }
@@ -395,6 +395,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
                     const resp = await fetch(candidateUrls[ci] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
                         method: 'GET',
                         mode: 'cors',
+                        credentials: 'omit',
                         cache: 'no-store',
                         ...(ctrl ? { signal: ctrl.signal } : {})
                     });
@@ -431,7 +432,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(null);
-    window.location.href = 'index.html?v=20261215v154';
+    window.location.href = 'index.html?v=20261215v159';
 });
 </script>
 <script>
@@ -460,7 +461,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261215v154';
+    var CURRENT_LOGIN_BUILD = '20261215v159';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
