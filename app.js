@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261215v161";
+const APP_BUILD_VERSION = "20261215v162";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3120,18 +3120,74 @@ function loadPendingSyncQueue() {
     return [];
 }
 
-function savePendingSyncQueue(queue) {
+function mirrorPendingQueueToIndexedDB(queue) {
     try {
-        localStorage.setItem(PENDING_SYNC_QUEUE_KEY, JSON.stringify(queue || []));
+        if (typeof indexedDB === 'undefined') return;
+        const req = indexedDB.open("LTO_QUEUE_BACKUP_DB", 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains("queueStore")) {
+                db.createObjectStore("queueStore", { keyPath: "id" });
+            }
+        };
+        req.onsuccess = () => {
+            try {
+                const db = req.result;
+                const tx = db.transaction("queueStore", "readwrite");
+                tx.objectStore("queueStore").put({ id: "pending_sync", items: Array.isArray(queue) ? queue : [], updatedAt: Date.now() });
+            } catch (e) {}
+        };
     } catch (e) {}
+}
+
+function restorePendingQueueFromIndexedDBIfNeeded() {
+    try {
+        if (typeof indexedDB === 'undefined') return;
+        const localQ = loadPendingSyncQueue();
+        if (localQ.length > 0) return;
+        const req = indexedDB.open("LTO_QUEUE_BACKUP_DB", 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains("queueStore")) {
+                db.createObjectStore("queueStore", { keyPath: "id" });
+            }
+        };
+        req.onsuccess = () => {
+            try {
+                const db = req.result;
+                const tx = db.transaction("queueStore", "readonly");
+                const getReq = tx.objectStore("queueStore").get("pending_sync");
+                getReq.onsuccess = () => {
+                    const rec = getReq.result;
+                    if (rec && Array.isArray(rec.items) && rec.items.length > 0 && loadPendingSyncQueue().length === 0) {
+                        savePendingSyncQueue(rec.items);
+                        if (navigator.onLine !== false) {
+                            flushPendingSyncQueue(true);
+                        }
+                    }
+                };
+            } catch (e) {}
+        };
+    } catch (e) {}
+}
+
+function savePendingSyncQueue(queue) {
+    const cleanQ = Array.isArray(queue) ? queue : [];
+    try {
+        localStorage.setItem(PENDING_SYNC_QUEUE_KEY, JSON.stringify(cleanQ));
+    } catch (e) {}
+    mirrorPendingQueueToIndexedDB(cleanQ);
     updateSyncStatusBadge();
 }
 
 function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx, scheduleRetry = true) {
     const queue = loadPendingSyncQueue();
     const clientKey = `${String(ticketObj.referralNo || '').trim().toLowerCase()}|${String(ticketObj.dateReceived || '').trim()}|${String(ticketObj.complainantName || '').trim().toLowerCase()}`;
-    const existingIdx = queue.findIndex(item => item.clientKey === clientKey);
+    const existingIdx = isEditing
+        ? queue.findIndex(item => item.isEditing && item.clientKey === clientKey)
+        : queue.findIndex(item => !item.isEditing && item.clientKey === clientKey && String(item.ticketObj?.ticketDetails || '').trim() === String(ticketObj.ticketDetails || '').trim());
     const entry = {
+        queueId: (existingIdx >= 0 && queue[existingIdx].queueId) ? queue[existingIdx].queueId : (`Q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
         clientKey,
         ticketObj: { ...ticketObj },
         isEditing: !!isEditing,
@@ -3154,8 +3210,8 @@ function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx, scheduleRe
     }
 }
 
-function removePendingTicketSync(clientKey) {
-    const queue = loadPendingSyncQueue().filter(item => item.clientKey !== clientKey);
+function removePendingTicketSync(clientKeyOrQueueId) {
+    const queue = loadPendingSyncQueue().filter(item => item.queueId !== clientKeyOrQueueId && item.clientKey !== clientKeyOrQueueId);
     savePendingSyncQueue(queue);
 }
 
@@ -3173,7 +3229,6 @@ function reconcilePendingQueueWithCloudRows(cloudTickets) {
         const compLower = String(t.complainantName || '').trim().toLowerCase();
         const tAdminLower = String(t.adminNo || '').trim().toLowerCase();
         const tDetLower = String(t.ticketDetails || '').trim().toLowerCase();
-        const tPlatLower = String(t.platform || '').trim().toLowerCase();
         const existsInCloud = cloudTickets.some(ct => {
             const cAdmin = String(ct.adminNo || '').trim().toLowerCase();
             if (tAdminLower && cAdmin && cAdmin !== tAdminLower) return false;
@@ -3181,15 +3236,12 @@ function reconcilePendingQueueWithCloudRows(cloudTickets) {
             const cDate = String(ct.dateReceived || '').trim();
             const cComp = String(ct.complainantName || '').trim().toLowerCase();
             const cDet = String(ct.ticketDetails || '').trim().toLowerCase();
-            const cPlat = String(ct.platform || '').trim().toLowerCase();
+            // Only reconcile automatically when referralNo explicitly matches in cloud
             if (refLower && cRef === refLower) {
                 const dateMatches = !dateClean || !cDate || cDate === dateClean;
                 const compMatches = !compLower || !cComp || cComp === compLower;
                 const detMatches = !tDetLower || !cDet || cDet === tDetLower;
                 return dateMatches && compMatches && detMatches;
-            }
-            if (compLower && tDetLower && cComp === compLower && cDet === tDetLower && cPlat === tPlatLower && cDate === dateClean) {
-                return true;
             }
             return false;
         });
@@ -3375,8 +3427,9 @@ async function flushPendingSyncQueue(silent = true, options = {}) {
                             batchSlice.forEach((qItem, idx) => {
                                 const r = resJson.results[idx];
                                 if (r && r.success) {
-                                    syncedKeys.add(qItem.clientKey);
-                                    removePendingTicketSync(qItem.clientKey);
+                                    const rmKey = qItem.queueId || qItem.clientKey;
+                                    syncedKeys.add(rmKey);
+                                    removePendingTicketSync(rmKey);
                                     syncedCount++;
                                     const qRefLower = String(qItem.ticketObj.referralNo || '').trim().toLowerCase();
                                     const qDate = String(qItem.ticketObj.dateReceived || '').trim();
@@ -3412,7 +3465,7 @@ async function flushPendingSyncQueue(silent = true, options = {}) {
                                     }
                                 }
                             });
-                            remainingItems = remainingItems.filter(q => !syncedKeys.has(q.clientKey));
+                            remainingItems = remainingItems.filter(q => !syncedKeys.has(q.queueId || q.clientKey));
                             reportQueueProgress();
                         }
                     }
@@ -3436,7 +3489,7 @@ async function flushPendingSyncQueue(silent = true, options = {}) {
                         const { resData, errMsg } = await sendTicketPayloadToAppsScript(act, qItem.targetRowIdx, qItem.ticketObj, 0, 25000);
                         if (!errMsg) {
                             localStorage.setItem(storageKey, act);
-                            removePendingTicketSync(qItem.clientKey);
+                            removePendingTicketSync(qItem.queueId || qItem.clientKey);
                             syncedCount++;
                             reportQueueProgress();
                             const savedIdx = AppState.tickets.findIndex(item =>
@@ -3821,6 +3874,27 @@ function setupSessionAndIdleGuards() {
         }
     });
 
+    restorePendingQueueFromIndexedDBIfNeeded();
+    window.addEventListener('online', () => {
+        if (loadPendingSyncQueue().length > 0 || loadPendingDeleteQueue().length > 0) {
+            flushPendingSyncQueue(true);
+        }
+    });
+    window.addEventListener('pagehide', () => {
+        try {
+            const q = loadPendingSyncQueue().filter(x => x && !x.isEditing && x.ticketObj);
+            if (q.length > 0 && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+                const payload = {
+                    action: "batchAddLogs",
+                    sheet: getActiveLogsWorksheetName(),
+                    autoMonthlyTabs: isAutoMonthlyTabsEnabled(),
+                    requesterRole: currentUser && currentUser.role ? currentUser.role : "",
+                    items: q.slice(0, 50).map(item => buildTicketPayload("addLog", item.targetRowIdx, item.ticketObj))
+                };
+                navigator.sendBeacon(getActiveSettingsAppsScriptUrl(), new Blob([JSON.stringify(payload)], { type: "text/plain;charset=utf-8" }));
+            }
+        } catch (e) {}
+    });
     window.addEventListener('beforeunload', (e) => {
         persistLocalSettingsCache();
         saveOffDatesStorage(false);
