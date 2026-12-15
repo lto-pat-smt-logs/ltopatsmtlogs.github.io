@@ -123,7 +123,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     let usersList = [];
 
-    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec';
+    const defaultScriptUrl = 'https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec';
 
     const getCandidateScriptUrls = () => {
         const urls = [defaultScriptUrl];
@@ -370,9 +370,6 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         }
     };
 
-    // Start fetching cloud settings in parallel with cloud users verification
-    const prefetchedSettingsPromise = fetchCloudSettingsForLogin();
-
     let cloudUsersLoaded = false;
     const findMatchedUser = (list) => {
         const mUser = (Array.isArray(list) ? list : []).find(
@@ -385,28 +382,37 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     try {
         const candidateUrls = getCandidateScriptUrls();
-        for (var ci = 0; ci < candidateUrls.length; ci++) {
-            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const tid = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
-            try {
-                const resp = await fetch(candidateUrls[ci] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
-                    method: 'GET',
-                    mode: 'cors',
-                    cache: 'no-store',
-                    ...(ctrl ? { signal: ctrl.signal } : {})
-                });
-                if (resp.ok) {
-                    const data = await resp.json();
-                    const cloudUsers = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
-                    if (cloudUsers.length > 0) {
-                        usersList = cloudUsers;
-                        cloudUsersLoaded = true;
-                        try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
-                        break;
-                    }
+        const attemptTimeouts = [18000, 22000];
+        for (var ci = 0; ci < candidateUrls.length && !cloudUsersLoaded; ci++) {
+            for (var ai = 0; ai < attemptTimeouts.length && !cloudUsersLoaded; ai++) {
+                if (ai > 0) {
+                    if (btnText) btnText.textContent = 'Connecting to server...';
+                    await new Promise(r => setTimeout(r, 500));
                 }
-            } catch (e2) {} finally {
-                if (tid) clearTimeout(tid);
+                const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const tid = ctrl ? setTimeout(() => ctrl.abort(), attemptTimeouts[ai]) : null;
+                try {
+                    const resp = await fetch(candidateUrls[ci] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
+                        method: 'GET',
+                        mode: 'cors',
+                        cache: 'no-store',
+                        ...(ctrl ? { signal: ctrl.signal } : {})
+                    });
+                    if (resp.ok) {
+                        const txt = await resp.text();
+                        let data = null;
+                        try { data = txt ? JSON.parse(txt) : null; } catch (pe) {}
+                        const cloudUsers = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
+                        if (cloudUsers.length > 0) {
+                            usersList = cloudUsers;
+                            cloudUsersLoaded = true;
+                            try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
+                            break;
+                        }
+                    }
+                } catch (e2) {} finally {
+                    if (tid) clearTimeout(tid);
+                }
             }
         }
     } catch (err) {}
@@ -424,8 +430,8 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     }
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
-    await ensureSettingsSyncedBeforeIndex(prefetchedSettingsPromise);
-    window.location.href = 'index.html?v=20261214v151';
+    await ensureSettingsSyncedBeforeIndex(null);
+    window.location.href = 'index.html?v=20261215v154';
 });
 </script>
 <script>
@@ -454,7 +460,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261214v151';
+    var CURRENT_LOGIN_BUILD = '20261215v154';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {
@@ -499,7 +505,7 @@ function backToFpStep1() {
 }
 
 function getActiveOtpScriptUrl() {
-    return 'https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec';
+    return 'https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec';
 }
 
 async function sendPasswordResetOtp() {

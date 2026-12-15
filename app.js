@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261214v151";
+const APP_BUILD_VERSION = "20261215v154";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2704,6 +2704,71 @@ let isManualCloudSyncing = false;
 let activeCloudWriteCount = 0;
 let ticketCloudWriteChain = Promise.resolve();
 let lastCloudWriteAt = 0;
+let cloudTicketMutationSeq = 0;
+
+const RECENTLY_DELETED_TICKETS_KEY = "LTO_RECENTLY_DELETED_TICKETS_V1";
+const RECENTLY_DELETED_TTL_MS = 60000;
+
+function getTicketDeleteKey(t) {
+    if (!t || typeof t !== "object") return "";
+    const ref = String(t.referralNo || t.ticketNo || "").trim().toLowerCase();
+    const dt = String(t.dateReceived || "").trim();
+    const comp = String(t.complainantName || "").trim().toLowerCase();
+    if (!ref && !dt && !comp) return "";
+    return `${ref}|${dt}|${comp}`;
+}
+
+function loadRecentlyDeletedTicketsMap() {
+    try {
+        const raw = localStorage.getItem(RECENTLY_DELETED_TICKETS_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        const now = Date.now();
+        const cleaned = {};
+        let changed = false;
+        Object.keys(parsed || {}).forEach(k => {
+            if (Number(parsed[k]) > now - RECENTLY_DELETED_TTL_MS) {
+                cleaned[k] = Number(parsed[k]);
+            } else {
+                changed = true;
+            }
+        });
+        if (changed) localStorage.setItem(RECENTLY_DELETED_TICKETS_KEY, JSON.stringify(cleaned));
+        return cleaned;
+    } catch (e) {
+        return {};
+    }
+}
+
+function markTicketRecentlyDeleted(t) {
+    const k = getTicketDeleteKey(t);
+    if (!k) return;
+    try {
+        const map = loadRecentlyDeletedTicketsMap();
+        map[k] = Date.now();
+        localStorage.setItem(RECENTLY_DELETED_TICKETS_KEY, JSON.stringify(map));
+    } catch (e) {}
+}
+
+function clearTicketRecentlyDeleted(t) {
+    const k = getTicketDeleteKey(t);
+    if (!k) return;
+    try {
+        const map = loadRecentlyDeletedTicketsMap();
+        if (map[k]) {
+            delete map[k];
+            localStorage.setItem(RECENTLY_DELETED_TICKETS_KEY, JSON.stringify(map));
+        }
+    } catch (e) {}
+}
+
+function filterOutRecentlyDeletedTickets(list) {
+    const map = loadRecentlyDeletedTicketsMap();
+    if (!map || Object.keys(map).length === 0) return Array.isArray(list) ? list : [];
+    return (Array.isArray(list) ? list : []).filter(t => {
+        const k = getTicketDeleteKey(t);
+        return !k || !map[k];
+    });
+}
 
 function hideCloudSyncSuccessBanner() {
     const banner = document.getElementById('cloudSyncSuccessBanner');
@@ -3453,6 +3518,7 @@ async function pollRealtimeUpdates(forceImmediate = false) {
             await flushPendingSyncQueue(true);
             if (loadPendingSyncQueue().length > 0) return;
         }
+        const pollMutationSeq = cloudTicketMutationSeq;
         const shouldCheckSettings = forceImmediate || (realtimePollCycleCount % 2 === 1);
         const shouldCheckUsers = forceImmediate || (realtimePollCycleCount % 4 === 1);
         const logsPromise = fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 10000);
@@ -3466,11 +3532,11 @@ async function pollRealtimeUpdates(forceImmediate = false) {
         }
         if (!logsResp.ok) return;
         const logsResult = await logsResp.json();
-        if (isSavingTicket) return;
+        if (isSavingTicket || activeCloudWriteCount > 0 || cloudTicketMutationSeq !== pollMutationSeq) return;
 
         if (Array.isArray(logsResult)) {
             const validRows = logsResult.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
-            const rawCloudTickets = validRows.map((item, idx) => normalizeTicketObject(item, idx));
+            const rawCloudTickets = filterOutRecentlyDeletedTickets(validRows.map((item, idx) => normalizeTicketObject(item, idx)));
             const reconciled = reconcilePendingQueueWithCloudRows(rawCloudTickets);
             if (reconciled > 0 && loadPendingSyncQueue().length === 0) {
                 showCloudSyncSuccessBanner(
@@ -5099,14 +5165,18 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
 async function fetchFromGoogleSheets(options = {}) {
     if (typeof globalSearchMemo !== 'undefined') globalSearchMemo.clear();
     const targetSheet = getActiveLogsWorksheetName();
+    const fetchMutationSeq = cloudTicketMutationSeq;
     try {
         let response = await fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(targetSheet)}&t=${Date.now()}`, { method: 'GET' }, 14000);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         let result = await response.json();
+        if (!options.ignoreMutationGuard && (activeCloudWriteCount > 0 || cloudTicketMutationSeq !== fetchMutationSeq)) {
+            return false;
+        }
         if (Array.isArray(result)) {
             lastLoadedLogsSheetName = targetSheet;
             const validRows = result.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
-            const rawCloudTickets = validRows.map((item, idx) => normalizeTicketObject({ ...item, _sheetName: item._sheetName || targetSheet }, idx));
+            const rawCloudTickets = filterOutRecentlyDeletedTickets(validRows.map((item, idx) => normalizeTicketObject({ ...item, _sheetName: item._sheetName || targetSheet }, idx)));
             if (targetSheet && !availableLogSheets.includes(targetSheet)) {
                 availableLogSheets.push(targetSheet);
                 renderLogsSheetSelectorUI();
@@ -9039,6 +9109,7 @@ function cancelEditCustomAccomplishment() {
 function deleteCustomAccomplishment(idx) {
     showSystemConfirm("Remove Accomplishment", "Remove this accomplishment item from the report?", () => {
         customAccomplishments.splice(idx, 1);
+        try { localStorage.removeItem(getAccomplishmentManualEditKey()); } catch (e) {}
         saveCustomAccomplishmentsStorage();
         cancelEditCustomAccomplishment();
         renderCustomAccomplishmentsManageList();
@@ -9160,8 +9231,18 @@ function formatAccomplishmentPeriodHeading(startISO, endISO) {
     return `For the Period of ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
 }
 
-function generateAccomplishmentReport() {
+function generateAccomplishmentReport(forceRegenerate = false) {
     setAccomplishmentPreviewEditState(false);
+    if (!forceRegenerate && typeof getAccomplishmentManualEditKey === 'function') {
+        try {
+            const savedManualHtml = localStorage.getItem(getAccomplishmentManualEditKey());
+            const container = document.getElementById('accomplishmentReportContainer');
+            if (savedManualHtml && container) {
+                container.innerHTML = savedManualHtml;
+                return;
+            }
+        } catch (e) {}
+    }
     const startISO = document.getElementById('accStartDate')?.value || getTodayISO();
     const endISO = document.getElementById('accEndDate')?.value || getTodayISO();
     const scope = document.getElementById('accAdminScope')?.value || 'my';
@@ -10924,6 +11005,8 @@ async function deleteTicket(idx) {
         const targetRowIdx = t.rowIndex || (idx + 2);
         const clientKey = `${String(t.referralNo || '').trim().toLowerCase()}|${String(t.dateReceived || '').trim()}|${String(t.complainantName || '').trim().toLowerCase()}`;
         removePendingTicketSync(clientKey);
+        markTicketRecentlyDeleted(t);
+        cloudTicketMutationSeq++;
 
         AppState.tickets.splice(idx, 1);
         saveStorage();
@@ -10970,6 +11053,7 @@ async function deleteTicket(idx) {
             showToast("Ticket removed locally; cloud delete failed.");
         } finally {
             lastCloudWriteAt = Date.now();
+            cloudTicketMutationSeq++;
             activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
         }
     });
@@ -11894,6 +11978,8 @@ async function deleteAllLogsForSelectedDate() {
                         clientKey: `${String(removed.referralNo || '').trim().toLowerCase()}|${String(removed.dateReceived || '').trim()}|${String(removed.complainantName || '').trim().toLowerCase()}`
                     });
                     removePendingTicketSync(deletedItems[deletedItems.length - 1].clientKey);
+                    markTicketRecentlyDeleted(removed);
+                    cloudTicketMutationSeq++;
                     AppState.tickets.splice(idx, 1);
                 }
             }
@@ -11934,6 +12020,7 @@ async function deleteAllLogsForSelectedDate() {
                 }
             } finally {
                 lastCloudWriteAt = Date.now();
+                cloudTicketMutationSeq++;
                 activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
             }
             updateSyncStatusBadge(anyFailed ? "error" : (loadPendingSyncQueue().length > 0 ? "queued" : "synced"));
