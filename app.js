@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261215v163";
+const APP_BUILD_VERSION = "20261215v164";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2522,6 +2522,9 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
         customAccomplishments: Array.isArray(inc.customAccomplishments)
             ? inc.customAccomplishments
             : (Array.isArray(base.customAccomplishments) ? base.customAccomplishments : []),
+        responderSnippets: Array.isArray(inc.responderSnippets)
+            ? inc.responderSnippets
+            : (Array.isArray(base.responderSnippets) ? base.responderSnippets : undefined),
         pendingTicketEdits: Array.isArray(inc.pendingTicketEdits)
             ? inc.pendingTicketEdits
             : (Array.isArray(base.pendingTicketEdits) ? base.pendingTicketEdits : []),
@@ -5351,6 +5354,8 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
                 if (latestCloud) {
                     const myPendingEdits = Array.isArray(AppState.settings.pendingTicketEdits) ? AppState.settings.pendingTicketEdits : [];
                     const myNotifs = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
+                    const myCustomAccs = Array.isArray(AppState.settings.customAccomplishments) ? [...AppState.settings.customAccomplishments] : null;
+                    const mySnippets = Array.isArray(AppState.settings.responderSnippets) ? [...AppState.settings.responderSnippets] : null;
                     const reqForceAt = AppState.settings._forceReloadAt;
                     const reqForceBy = AppState.settings._forceReloadBy;
                     const reqSuperAt = AppState.settings._superSyncRequestedAt;
@@ -5371,6 +5376,19 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
                     if (myNotifs.length > 0) {
                         const seenNIds = new Set((AppState.settings.editApprovalNotifications || []).map(x => x && x.id).filter(Boolean));
                         myNotifs.forEach(x => { if (x && x.id && !seenNIds.has(x.id)) AppState.settings.editApprovalNotifications.push(x); });
+                    }
+                    if (options && options.preserveCustomAccomplishments && Array.isArray(myCustomAccs)) {
+                        const meLower = String((currentUser && currentUser.username) || '').trim().toLowerCase();
+                        const otherUsersAccs = (Array.isArray(AppState.settings.customAccomplishments) ? AppState.settings.customAccomplishments : [])
+                            .filter(x => x && String(x.ownerUsername || '').trim().toLowerCase() !== meLower);
+                        const myOwnAccs = myCustomAccs.filter(x => x && (!meLower || !x.ownerUsername || String(x.ownerUsername || '').trim().toLowerCase() === meLower));
+                        const mergedById = new Map();
+                        otherUsersAccs.forEach(x => { if (x && x.id) mergedById.set(x.id, x); });
+                        myOwnAccs.forEach(x => { if (x && x.id) mergedById.set(x.id, x); });
+                        AppState.settings.customAccomplishments = Array.from(mergedById.values());
+                    }
+                    if (options && options.preserveResponderSnippets && Array.isArray(mySnippets)) {
+                        AppState.settings.responderSnippets = mySnippets;
                     }
                 }
             }
@@ -9285,7 +9303,7 @@ function saveCustomAccomplishmentsStorage(syncToCloud = true) {
         AppState.settings.customAccomplishments = [...customAccomplishments];
         persistLocalSettingsCache();
         if (syncToCloud && typeof saveAllSettingsToCloud === 'function') {
-            saveAllSettingsToCloud(true, { skipUiRefresh: true });
+            saveAllSettingsToCloud(true, { skipUiRefresh: true, preserveCustomAccomplishments: true, allowPendingEditsOnly: true });
         }
     }
 }
@@ -12410,7 +12428,45 @@ function updateKPIs() {
     if(document.getElementById('kpiRate')) document.getElementById('kpiRate').textContent = rate + '%';
 }
 
+const RESPONDER_SNIPPETS_KEY = 'LTO_CPAO_SNIPPETS_2026';
+
+function loadResponderSnippetsStorage() {
+    let localSnippets = null;
+    try {
+        const raw = localStorage.getItem(RESPONDER_SNIPPETS_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) localSnippets = parsed;
+        }
+    } catch (e) {}
+    const cloudSnippets = (AppState.settings && Array.isArray(AppState.settings.responderSnippets))
+        ? AppState.settings.responderSnippets
+        : null;
+    if (cloudSnippets && cloudSnippets.length > 0 && (!localSnippets || localSnippets.length === 0)) {
+        AppState.templates = cloudSnippets.map(s => ({ ...s }));
+        try { localStorage.setItem(RESPONDER_SNIPPETS_KEY, JSON.stringify(AppState.templates)); } catch (e) {}
+    } else if (localSnippets) {
+        AppState.templates = localSnippets;
+    } else if (cloudSnippets) {
+        AppState.templates = cloudSnippets.map(s => ({ ...s }));
+    }
+}
+
+function saveResponderSnippetsStorage(syncToCloud = true) {
+    try {
+        localStorage.setItem(RESPONDER_SNIPPETS_KEY, JSON.stringify(AppState.templates || []));
+    } catch (e) {}
+    if (AppState && AppState.settings) {
+        AppState.settings.responderSnippets = Array.isArray(AppState.templates) ? AppState.templates.map(s => ({ ...s })) : [];
+        persistLocalSettingsCache();
+        if (syncToCloud && typeof saveAllSettingsToCloud === 'function') {
+            saveAllSettingsToCloud(true, { skipUiRefresh: true, preserveResponderSnippets: true, allowPendingEditsOnly: true });
+        }
+    }
+}
+
 function renderSnippets() {
+    loadResponderSnippetsStorage();
     const container = document.getElementById('snippetCardsContainer');
     if(!container) return;
     container.innerHTML = '';
@@ -12448,8 +12504,9 @@ function saveSnippet() {
     const title = document.getElementById('newSnippetTitle').value.trim();
     const text = document.getElementById('newSnippetText').value.trim();
     if(!title || !text) { showSystemAlert("Missing Fields", "Please provide both a title and response text.", "⚠️"); return; }
+    loadResponderSnippetsStorage();
     AppState.templates.push({ title, text });
-    localStorage.setItem('LTO_CPAO_SNIPPETS_2026', JSON.stringify(AppState.templates));
+    saveResponderSnippetsStorage(true);
     document.getElementById('newSnippetTitle').value = '';
     document.getElementById('newSnippetText').value = '';
     closeSnippetModal();
@@ -12459,8 +12516,9 @@ function saveSnippet() {
 
 function deleteSnippet(idx) {
     showSystemConfirm("Delete Snippet", "Are you sure you want to delete this snippet?", () => {
+        loadResponderSnippetsStorage();
         AppState.templates.splice(idx, 1);
-        localStorage.setItem('LTO_CPAO_SNIPPETS_2026', JSON.stringify(AppState.templates));
+        saveResponderSnippetsStorage(true);
         renderSnippets();
     });
 }
