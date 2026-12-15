@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261215v162";
+const APP_BUILD_VERSION = "20261215v163";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -11345,6 +11345,12 @@ async function deleteTicket(idx) {
         renderEndorsementOverdueBanner();
         updateFollowupsBadgeAndView();
 
+        if (typeof activeFlushSyncPromise !== 'undefined' && activeFlushSyncPromise) {
+            await Promise.race([
+                activeFlushSyncPromise.catch(() => {}),
+                new Promise(r => setTimeout(r, 8000))
+            ]);
+        }
         if (typeof ticketCloudWriteChain !== 'undefined' && ticketCloudWriteChain && typeof ticketCloudWriteChain.then === 'function') {
             await Promise.race([
                 ticketCloudWriteChain.catch(() => {}),
@@ -11365,7 +11371,8 @@ async function deleteTicket(idx) {
             ticketNo: t.referralNo || "",
             dateReceived: t.dateReceived || "",
             complainantName: t.complainantName || "",
-            adminNo: t.adminNo || ""
+            adminNo: t.adminNo || "",
+            ticketDetails: t.ticketDetails || ""
         };
 
         activeCloudWriteCount++;
@@ -11400,6 +11407,9 @@ async function deleteTicket(idx) {
             enqueuePendingDeleteSync(deletePayload);
             updateSyncStatusBadge("queued");
             showToast("Ticket removed locally — cloud delete queued for retry.");
+            if (typeof window !== 'undefined' && navigator.onLine !== false) {
+                setTimeout(() => { flushPendingSyncQueue(true); }, 2000);
+            }
         } finally {
             lastCloudWriteAt = Date.now();
             cloudTicketMutationSeq++;
