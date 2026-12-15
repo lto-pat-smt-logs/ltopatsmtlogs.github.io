@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261214v146";
+const APP_BUILD_VERSION = "20261214v149";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3158,16 +3158,31 @@ async function flushPendingSyncQueue(silent = true) {
     updateSyncStatusBadge("syncing");
     let syncedCount = 0;
     let rowIndexUpdated = false;
+    const syncBtn = document.getElementById('btnSyncNow');
+    const reportQueueProgress = () => {
+        const rem = loadPendingSyncQueue().length;
+        if (rem > 0) {
+            updateSyncStatusBadge("queued", `⏳ Cloud: Queued (${rem})`);
+            if (isManualCloudSyncing && syncBtn) {
+                syncBtn.innerHTML = `<span>⏳</span> <span>Flushing (${rem})</span>`;
+            }
+        } else {
+            updateSyncStatusBadge("syncing", "🔄 Cloud: Syncing...");
+        }
+    };
+    reportQueueProgress();
     try {
         let remainingItems = [...queue];
         const addItems = remainingItems.filter(q => !q.isEditing && q.ticketObj);
-        if (addItems.length > 0) {
+        const BATCH_CHUNK = addItems.length <= 15 ? 1 : 5;
+        for (let bStart = 0; bStart < addItems.length; bStart += BATCH_CHUNK) {
+            const batchSlice = addItems.slice(bStart, bStart + BATCH_CHUNK);
             try {
                 const batchPayload = {
                     action: "batchAddLogs",
                     sheet: getActiveLogsWorksheetName(),
                     autoMonthlyTabs: isAutoMonthlyTabsEnabled(),
-                    items: addItems.map(q => buildTicketPayload("addLog", q.targetRowIdx, q.ticketObj))
+                    items: batchSlice.map(q => buildTicketPayload("addLog", q.targetRowIdx, q.ticketObj))
                 };
                 const resp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
                     method: "POST",
@@ -3180,7 +3195,7 @@ async function flushPendingSyncQueue(silent = true) {
                     try { resJson = rawText ? JSON.parse(rawText) : {}; } catch (e) {}
                     if (resJson && resJson.success && Array.isArray(resJson.results)) {
                         const syncedKeys = new Set();
-                        addItems.forEach((qItem, idx) => {
+                        batchSlice.forEach((qItem, idx) => {
                             const r = resJson.results[idx];
                             if (r && r.success) {
                                 syncedKeys.add(qItem.clientKey);
@@ -3197,6 +3212,7 @@ async function flushPendingSyncQueue(silent = true) {
                             }
                         });
                         remainingItems = remainingItems.filter(q => !syncedKeys.has(q.clientKey));
+                        reportQueueProgress();
                     }
                 }
             } catch (e) {}
@@ -3222,6 +3238,7 @@ async function flushPendingSyncQueue(silent = true) {
                             localStorage.setItem(storageKey, act);
                             removePendingTicketSync(qItem.clientKey);
                             syncedCount++;
+                            reportQueueProgress();
                             const savedIdx = AppState.tickets.findIndex(item =>
                                 String(item.referralNo || '').trim().toLowerCase() === String(qItem.ticketObj.referralNo || '').trim().toLowerCase()
                             );
@@ -3553,9 +3570,30 @@ function setupSessionAndIdleGuards() {
     });
     resetIdleLogoutTimer();
 
+    window.addEventListener('keydown', (e) => {
+        const isReloadKey = e.key === 'F5' || ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'r');
+        if (!isReloadKey) return;
+        const qCount = loadPendingSyncQueue().length;
+        const hasPendingWork = settingsHasUnsavedChanges || qCount > 0 || activeCloudWriteCount > 0 || isFlushingSyncQueue || isSavingTicket;
+        if (!hasPendingWork) return;
+        e.preventDefault();
+        persistLocalSettingsCache();
+        saveOffDatesStorage(false);
+        const msg = qCount > 0
+            ? `May ${qCount} ticket(s) pa sa queue na hindi pa tapos mag-sync sa Google Sheets. Hindi mawawala ang mga ito, pero mas mainam na i-sync muna bago mag-reload. Ituloy pa rin ang pag-refresh?`
+            : `May kasalukuyang sine-save o hindi pa nase-save na changes. Sigurado ka bang gusto mong i-refresh ang page?`;
+        if (typeof showSystemConfirm === 'function') {
+            showSystemConfirm("Pending Sync — Confirm Refresh", msg, () => {
+                window.__ltoAllowIntentionalReload = true;
+                window.location.reload();
+            }, "⏳");
+        }
+    });
+
     window.addEventListener('beforeunload', (e) => {
         persistLocalSettingsCache();
         saveOffDatesStorage(false);
+        if (window.__ltoAllowIntentionalReload) return;
         if (settingsHasUnsavedChanges || loadPendingSyncQueue().length > 0 || activeCloudWriteCount > 0 || isFlushingSyncQueue || isSavingTicket) {
             e.preventDefault();
             e.returnValue = '';
@@ -3899,7 +3937,6 @@ async function initSystem() {
 
 async function fetchAllCloudData() {
     window.__ltoReportSummaryCache = { key: '', ts: 0, buckets: null };
-    refreshLogsSheetSelector().catch(() => {});
     if (isManualCloudSyncing) return;
     isManualCloudSyncing = true;
     const syncStartedAt = performance.now();
@@ -3940,6 +3977,7 @@ async function fetchAllCloudData() {
             fetchOffDatesFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
             fetchDirectoryFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct)
         ]);
+        refreshLogsSheetSelector().catch(() => {});
         applyThemeMode(getCurrentColorMode());
         applySystemBranding();
         checkScheduledPortalAssignment();
@@ -4097,11 +4135,14 @@ async function executeSuperAdminForceRefreshAll() {
     }
     updateSyncStatusBadge("syncing", "📡 Force Refresh... 20%");
     try {
-        if (loadPendingSyncQueue().length > 0) {
+        if (typeof ticketCloudWriteChain !== 'undefined' && ticketCloudWriteChain && typeof ticketCloudWriteChain.then === 'function') {
             await Promise.race([
-                flushPendingSyncQueue(false),
-                new Promise(resolve => setTimeout(resolve, 6000))
+                ticketCloudWriteChain.catch(() => {}),
+                new Promise(resolve => setTimeout(resolve, 8000))
             ]);
+        }
+        if (loadPendingSyncQueue().length > 0 && !isFlushingSyncQueue) {
+            await flushPendingSyncQueue(false);
         }
 
         const nowTs = Date.now();
@@ -4118,17 +4159,17 @@ async function executeSuperAdminForceRefreshAll() {
         if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 55%...</span>';
         updateSyncStatusBadge("syncing", "📡 Force Refresh... 55%");
 
-        // Sequential POSTs so Google Apps Script ScriptLock never collides
-        let settingsOk = await saveAllSettingsToCloud(true);
+        let [settingsOk] = await Promise.all([
+            saveAllSettingsToCloud(true),
+            fetchFromGoogleSheets({ skipRender: false }).catch(() => false)
+        ]);
         if (!settingsOk) {
             settingsOk = await saveAllSettingsToCloud(true);
         }
 
-        if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 80%...</span>';
-        updateSyncStatusBadge("syncing", "📡 Force Refresh... 80%");
-
-        const usersOk = await saveUsersStorage().catch(() => false);
-        await fetchFromGoogleSheets({ skipRender: false }).catch(() => false);
+        if (btn) btn.innerHTML = '<span>📡</span> <span>Sending 85%...</span>';
+        updateSyncStatusBadge("syncing", "📡 Force Refresh... 85%");
+        const usersOk = true;
 
         if (btn) btn.innerHTML = '<span>📡</span> <span>Done 100%</span>';
         updateSyncStatusBadge(settingsOk ? "synced" : "error", settingsOk ? "✅ Cloud: Broadcast 100%" : "⚠️ Cloud: Check Sync");
@@ -11677,15 +11718,13 @@ const KPI_STATS_HIDDEN_KEY = "LTO_CPAO_HIDE_KPIS_2026";
 
 function applyKpiStatsVisibility() {
     const grid = document.getElementById('kpiStatsGrid');
+    const hiddenBar = document.getElementById('kpiStatsHiddenBar');
     const icon = document.getElementById('kpiEyeIcon');
-    const label = document.getElementById('kpiEyeLabel');
-    const btn = document.getElementById('btnToggleKpiStats');
     if (!grid) return;
     const isHidden = localStorage.getItem(KPI_STATS_HIDDEN_KEY) === '1';
     grid.classList.toggle('hidden', isHidden);
+    if (hiddenBar) hiddenBar.classList.toggle('hidden', !isHidden);
     if (icon) icon.textContent = isHidden ? '🙈' : '👁️';
-    if (label) label.classList.toggle('hidden', !isHidden);
-    if (btn) btn.classList.toggle('ml-auto', isHidden);
 }
 
 function toggleKpiStatsVisibility() {

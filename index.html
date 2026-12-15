@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261214v146" />
+<link rel="stylesheet" href="style.css?v=20261214v149" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -275,8 +275,8 @@
             </div>
             <button id="btnResumeLogsFromBanner" type="button" onclick="togglePauseLogsState()" style="display: none;" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow cursor-pointer shrink-0">▶️ Resume Logs</button>
         </div>
-        <div class="flex items-stretch gap-2">
-            <div id="kpiStatsGrid" class="flex-1 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="space-y-2">
+            <div id="kpiStatsGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div class="glass-panel rounded-xl p-3.5">
                     <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Logged Tickets</p>
                     <p id="kpiTotal" class="text-2xl font-extrabold text-white mt-1 font-mono">0</p>
@@ -289,59 +289,66 @@
                     <p class="text-[10px] font-bold uppercase tracking-wider text-rose-400">Pending Action</p>
                     <p id="kpiPending" class="text-2xl font-extrabold text-rose-400 mt-1 font-mono">0</p>
                 </div>
-                <div class="glass-panel rounded-xl p-3.5">
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-sky-400">Resolution Rate</p>
+                <div class="glass-panel rounded-xl p-3.5 relative">
+                    <div class="flex items-center justify-between gap-2">
+                        <p class="text-[10px] font-bold uppercase tracking-wider text-sky-400">Resolution Rate</p>
+                        <button type="button" id="btnToggleKpiStats" onclick="toggleKpiStatsVisibility()" title="Hide Statistics" aria-label="Hide statistics" class="px-1.5 py-0.5 rounded-md bg-slate-900/70 hover:bg-slate-800 border border-slate-700/70 text-slate-300 hover:text-white transition cursor-pointer text-xs leading-none">
+                            <span id="kpiEyeIcon">👁️</span>
+                        </button>
+                    </div>
                     <p id="kpiRate" class="text-2xl font-extrabold text-sky-400 mt-1 font-mono">0.0%</p>
                 </div>
             </div>
-            <button type="button" id="btnToggleKpiStats" onclick="toggleKpiStatsVisibility()" title="Hide / Show Statistics" aria-label="Hide or show statistics" class="glass-panel rounded-xl px-3 py-2 flex items-center justify-center gap-1.5 text-slate-300 hover:text-white hover:border-sky-500/60 transition cursor-pointer shrink-0">
-                <span id="kpiEyeIcon" class="text-base leading-none">👁️</span>
-                <span id="kpiEyeLabel" class="hidden text-[11px] font-bold">Show Stats</span>
-            </button>
+            <div id="kpiStatsHiddenBar" class="hidden flex justify-end">
+                <button type="button" onclick="toggleKpiStatsVisibility()" title="Show Statistics" aria-label="Show statistics" class="glass-panel rounded-xl px-3 py-1.5 inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-300 hover:text-white hover:border-sky-500/60 transition cursor-pointer">
+                    <span>🙈</span>
+                    <span>Show Statistics</span>
+                </button>
+            </div>
         </div>
 
-        <div class="glass-panel rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
-                <button id="btnNewLog" type="button" onclick="openAddModal()" class="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-extrabold shadow transition flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer">
+        <div class="glass-panel rounded-xl px-2.5 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 lg:overflow-x-auto">
+            <div class="flex flex-wrap lg:flex-nowrap items-center gap-1.5 flex-1 min-w-0">
+                <button id="btnNewLog" type="button" onclick="openAddModal()" class="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-extrabold shadow transition flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer">
                     <span>+</span> <span>New Log</span>
                 </button>
 
-                <input type="text" id="searchInput" oninput="debouncedRenderTable()" placeholder="Search ticket #, complainant, category, admin..." aria-label="Search ticket logs" class="bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-lg px-2.5 py-2 text-xs text-white w-44 xl:w-52 shrink-0 outline-none" />
-                <span id="globalSearchBadge" class="hidden text-[10px] font-bold px-2 py-1 rounded bg-sky-900/60 border border-sky-500/40 text-sky-300 shrink-0 whitespace-nowrap">🌐 All Tabs</span>
+                <input type="text" id="searchInput" oninput="debouncedRenderTable()" placeholder="Search ticket #, complainant..." aria-label="Search ticket logs" class="bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-lg px-2 py-1.5 text-xs text-white w-32 xl:w-40 shrink-0 outline-none" />
+                <span id="globalSearchBadge" class="hidden text-[10px] font-bold px-1.5 py-1 rounded bg-sky-900/60 border border-sky-500/40 text-sky-300 shrink-0 whitespace-nowrap">🌐 All Tabs</span>
 
-                <select id="filterPlatform" onchange="renderTable()" aria-label="Filter by platform" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs text-slate-200 shrink-0 outline-none">
+                <select id="filterPlatform" onchange="renderTable()" aria-label="Filter by platform" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 shrink-0 outline-none max-w-[115px]">
                     <option value="">All Platforms</option>
                 </select>
 
-                <select id="filterStatus" onchange="renderTable()" aria-label="Filter by status" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs text-slate-200 shrink-0 outline-none">
+                <select id="filterStatus" onchange="renderTable()" aria-label="Filter by status" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 shrink-0 outline-none max-w-[105px]">
                     <option value="">All Statuses</option>
                 </select>
 
-                <select id="filterActionTaken" onchange="renderTable()" aria-label="Filter by action taken" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs text-slate-200 shrink-0 outline-none">
+                <select id="filterActionTaken" onchange="renderTable()" aria-label="Filter by action taken" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 shrink-0 outline-none max-w-[135px]">
                     <option value="">All Actions Taken</option>
                 </select>
 
-                <select id="filterCategory" onchange="renderTable()" aria-label="Filter by category" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs text-slate-200 shrink-0 outline-none max-w-[175px]">
+                <select id="filterCategory" onchange="renderTable()" aria-label="Filter by category" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 shrink-0 outline-none max-w-[130px]">
                     <option value="">All Categories</option>
                 </select>
 
                 <div class="inline-flex flex-nowrap items-center gap-1 shrink-0 whitespace-nowrap">
                     <input type="hidden" id="filterDate" onchange="onLogsFilterDateChange()" />
-                    <input type="text" id="filterDateDisplay" readonly onclick="openSystemDatePicker('filterDate', this)" placeholder="MM/DD/YYYY" aria-label="Filter by date received" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs font-mono text-slate-200 w-24 cursor-pointer outline-none shrink-0" />
-                    <button type="button" onclick="openSystemDatePicker('filterDate', this)" title="Pick Date" class="px-2 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs cursor-pointer shrink-0 whitespace-nowrap">📅</button>
-                    <button type="button" onclick="setFilterDateToday()" class="px-2 py-2 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 whitespace-nowrap">Today</button>
-                    <button type="button" onclick="clearDateFilter()" class="px-2 py-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0 whitespace-nowrap">All</button>
+                    <input type="text" id="filterDateDisplay" readonly onclick="openSystemDatePicker('filterDate', this)" placeholder="MM/DD/YYYY" aria-label="Filter by date received" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs font-mono text-slate-200 w-[88px] cursor-pointer outline-none shrink-0" />
+                    <button type="button" onclick="openSystemDatePicker('filterDate', this)" title="Pick Date" class="px-1.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs cursor-pointer shrink-0 whitespace-nowrap">📅</button>
+                    <button type="button" onclick="setFilterDateToday()" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 whitespace-nowrap">Today</button>
+                    <button type="button" onclick="clearDateFilter()" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0 whitespace-nowrap">All</button>
                 </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0 whitespace-nowrap">
-                <button type="button" id="btnDeleteAllDateLogs" onclick="deleteAllLogsForSelectedDate()" class="hidden px-2.5 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-extrabold shadow transition shrink-0 cursor-pointer">🗑️ Delete All (Date)</button>
-                <div id="logsSheetSelectorGroup" class="hidden inline-flex items-center gap-1.5">
+            <div class="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0 whitespace-nowrap">
+                <button type="button" id="btnDeleteAllDateLogs" onclick="deleteAllLogsForSelectedDate()" class="hidden px-2 py-1.5 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-[11px] font-extrabold shadow transition shrink-0 cursor-pointer">🗑️ Delete All</button>
+                <div id="logsSheetSelectorGroup" class="hidden inline-flex items-center gap-1">
                     <label for="logsSheetSelector" class="text-[11px] font-bold text-slate-400">Tab:</label>
-                    <select id="logsSheetSelector" onchange="onLogsSheetSelectChange(this.value)" title="Switch active worksheet / month tab (Superadmin &amp; AdminTL)" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs font-mono text-sky-300 outline-none max-w-[170px]"></select>
+                    <select id="logsSheetSelector" onchange="onLogsSheetSelectChange(this.value)" title="Switch active worksheet / month tab (Superadmin &amp; AdminTL)" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs font-mono text-sky-300 outline-none max-w-[140px]"></select>
                 </div>
                 <label for="superadminViewScope" class="text-[11px] font-bold text-slate-400">Scope:</label>
-                <select id="superadminViewScope" onchange="renderTable()" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-2 text-xs font-bold text-amber-300 outline-none">
+                <select id="superadminViewScope" onchange="renderTable()" class="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-1.5 text-xs font-bold text-amber-300 outline-none">
                     <option value="all">All Team Logs</option>
                     <option value="my">My Logs Only</option>
                 </select>
@@ -2018,7 +2025,7 @@
 
 <div id="toastContainer" class="fixed bottom-16 right-4 z-[90] flex flex-col gap-2 pointer-events-none max-w-[calc(100vw-2rem)]"></div>
 
-<script src="app.js?v=20261214v146"></script>
+<script src="app.js?v=20261214v149"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">
