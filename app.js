@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261215v159";
+const APP_BUILD_VERSION = "20261215v161";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3150,7 +3150,7 @@ function enqueuePendingTicketSync(ticketObj, isEditing, targetRowIdx, scheduleRe
             if (navigator.onLine !== false && !isFlushingSyncQueue && !isSavingTicket && activeCloudWriteCount === 0 && loadPendingSyncQueue().length > 0) {
                 flushPendingSyncQueue(true);
             }
-        }, 2500);
+        }, 600);
     }
 }
 
@@ -3350,7 +3350,7 @@ async function flushPendingSyncQueue(silent = true, options = {}) {
         try {
             let remainingItems = [...queue];
             const addItems = remainingItems.filter(q => !q.isEditing && q.ticketObj);
-            const BATCH_CHUNK = 25;
+            const BATCH_CHUNK = 50;
             for (let bStart = 0; bStart < addItems.length; bStart += BATCH_CHUNK) {
                 const batchSlice = addItems.slice(bStart, bStart + BATCH_CHUNK);
                 try {
@@ -3480,7 +3480,7 @@ async function flushPendingSyncQueue(silent = true, options = {}) {
                     if (navigator.onLine !== false && !isFlushingSyncQueue && !isSavingTicket && activeCloudWriteCount === 0 && loadPendingSyncQueue().length > 0) {
                         flushPendingSyncQueue(true);
                     }
-                }, 4000);
+                }, 2000);
             }
         }
     })();
@@ -3811,8 +3811,8 @@ function setupSessionAndIdleGuards() {
         persistLocalSettingsCache();
         saveOffDatesStorage(false);
         const msg = qCount > 0
-            ? `May ${qCount} ticket(s) pa sa queue na hindi pa tapos mag-sync sa Google Sheets. Hindi mawawala ang mga ito, pero mas mainam na i-sync muna bago mag-reload. Ituloy pa rin ang pag-refresh?`
-            : `May kasalukuyang sine-save o hindi pa nase-save na changes. Sigurado ka bang gusto mong i-refresh ang page?`;
+            ? `There ${qCount === 1 ? 'is' : 'are'} still ${qCount} ticket(s) in the queue that have not finished syncing to Google Sheets. They will not be lost, but it is recommended to sync first before reloading. Continue refreshing anyway?`
+            : `There are currently unsaved or in-progress changes. Are you sure you want to refresh the page?`;
         if (typeof showSystemConfirm === 'function') {
             showSystemConfirm("Pending Sync — Confirm Refresh", msg, () => {
                 window.__ltoAllowIntentionalReload = true;
@@ -4200,15 +4200,93 @@ async function fetchAllCloudData() {
             await saveAllSettingsToCloud(true, { skipUiRefresh: true });
         }
         triggerGlobalQueueSyncSignal(Date.now()).catch(() => {});
-        const [, , logsOk] = await Promise.all([
-            fetchSettingsFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
-            fetchUsersFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
-            fetchFromGoogleSheets({ skipRender: true }).catch(() => false).finally(tickManualPct),
-            fetchOffDatesFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
-            fetchDirectoryFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct)
-        ]);
-        reconcilePendingQueueWithCloudRows(AppState.tickets);
-        refreshLogsSheetSelector().catch(() => {});
+        let logsOk = false;
+        let bundleUsed = false;
+        try {
+            const targetSheet = getActiveLogsWorksheetName();
+            const fetchMutationSeq = cloudTicketMutationSeq;
+            const bundleResp = await fetchWithTimeout(
+                `${getActiveSettingsAppsScriptUrl()}?action=getSyncBundle&sheet=${encodeURIComponent(targetSheet)}&t=${Date.now()}`,
+                { method: "GET" },
+                15000
+            );
+            if (bundleResp.ok) {
+                const bundle = await bundleResp.json().catch(() => null);
+                if (bundle && bundle.success && Array.isArray(bundle.logs)) {
+                    bundleUsed = true;
+                    if (bundle.settings && typeof bundle.settings === "object") {
+                        const cloudSettings = bundle.settings;
+                        const lastSeenCloudTs = Number(localStorage.getItem(LAST_CLOUD_SETTINGS_TS_KEY) || 0);
+                        const cloudUpdatedAt = Number(cloudSettings._settingsUpdatedAt || 0);
+                        const cloudLogsTab = String(cloudSettings?.integrations?.logsWorksheetName || "").trim();
+                        const localLogsTab = String(AppState.settings?.integrations?.logsWorksheetName || "").trim();
+                        const hasSharedLogsTabUpdate = !!(cloudLogsTab && cloudLogsTab !== localLogsTab);
+                        const superSyncApplied = await handleIncomingSuperSyncIfNeeded(cloudSettings);
+                        const contentDiffers = computeSettingsSyncSignature(cloudSettings) !== computeSettingsSyncSignature(AppState.settings);
+                        if (superSyncApplied || (!hasPendingSettingsSync() && (hasSharedLogsTabUpdate || contentDiffers || (cloudUpdatedAt > 0 && cloudUpdatedAt !== lastSeenCloudTs) || true))) {
+                            if (!superSyncApplied) {
+                                AppState.settings = mergeSettingsSafely(AppState.settings, cloudSettings, true, true);
+                            }
+                            if (cloudLogsTab) AppState.settings.integrations.logsWorksheetName = cloudLogsTab;
+                            if (cloudUpdatedAt > 0) {
+                                AppState.settings._settingsUpdatedAt = cloudUpdatedAt;
+                                localStorage.setItem(LAST_CLOUD_SETTINGS_TS_KEY, String(cloudUpdatedAt));
+                            }
+                            persistLocalSettingsCache();
+                        }
+                    }
+                    if (Array.isArray(bundle.users) && bundle.users.length > 0) {
+                        AppState.users = bundle.users.map(u => ({
+                            ...u,
+                            canFollowups: u.canFollowups !== false && String(u.canFollowups).toUpperCase() !== "FALSE"
+                        }));
+                        try { localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(AppState.users)); } catch (e) {}
+                    }
+                    if (Array.isArray(bundle.offDates)) {
+                        AppState.offDates = bundle.offDates;
+                        saveOffDatesStorage(false);
+                    }
+                    if (Array.isArray(bundle.directory)) {
+                        AppState.directory = bundle.directory;
+                        try { localStorage.setItem(DIRECTORY_STORAGE_KEY, JSON.stringify(AppState.directory)); } catch (e) {}
+                    }
+                    if (Array.isArray(bundle.sheets) && bundle.sheets.length > 0) {
+                        availableLogSheets = bundle.sheets;
+                        renderLogsSheetSelectorUI();
+                    }
+                    if (activeCloudWriteCount === 0 && cloudTicketMutationSeq === fetchMutationSeq) {
+                        const usedSheet = bundle.sheet || targetSheet;
+                        lastLoadedLogsSheetName = usedSheet;
+                        const validRows = bundle.logs.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
+                        const rawCloudTickets = filterOutRecentlyDeletedTickets(validRows.map((item, idx) => normalizeTicketObject({ ...item, _sheetName: item._sheetName || usedSheet }, idx)));
+                        reconcilePendingQueueWithCloudRows(rawCloudTickets);
+                        const activeSearchQ = String(document.getElementById('searchInput')?.value || '').trim();
+                        const preservedGlobalRows = (activeSearchQ.length >= 2 && Array.isArray(AppState.tickets))
+                            ? AppState.tickets.filter(t => t && t._fromGlobalSearch)
+                            : [];
+                        AppState.tickets = mergePreservedGlobalRows(mergeQueuedTicketsIntoList(rawCloudTickets), preservedGlobalRows);
+                        saveStorage();
+                    }
+                    logsOk = true;
+                    manualDone = manualTotal;
+                    if (syncBtn) syncBtn.innerHTML = '<span>🔄</span> <span>Syncing 100%</span>';
+                    updateSyncStatusBadge("syncing", "🔄 Cloud: Syncing... 100%");
+                }
+            }
+        } catch (e) {}
+
+        if (!bundleUsed) {
+            const [, , fallbackLogsOk] = await Promise.all([
+                fetchSettingsFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
+                fetchUsersFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
+                fetchFromGoogleSheets({ skipRender: true }).catch(() => false).finally(tickManualPct),
+                fetchOffDatesFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct),
+                fetchDirectoryFromCloud({ skipRender: true }).catch(() => false).finally(tickManualPct)
+            ]);
+            logsOk = fallbackLogsOk;
+            reconcilePendingQueueWithCloudRows(AppState.tickets);
+            refreshLogsSheetSelector().catch(() => {});
+        }
         applyThemeMode(getCurrentColorMode());
         applySystemBranding();
         checkScheduledPortalAssignment();
@@ -11063,6 +11141,12 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
                 : [cachedAction, "addLog", "addTicket", "createLog", "createTicket", "create", "add", "insert", "append", "saveLog", "save"]
             ).filter(Boolean)
         ));
+
+        if (!isEditing && activeCloudWriteCount > 0) {
+            enqueuePendingTicketSync(newTicket, false, targetRowIdx, true);
+            updateSyncStatusBadge("queued");
+            return;
+        }
 
         activeCloudWriteCount++;
         lastCloudWriteAt = Date.now();
