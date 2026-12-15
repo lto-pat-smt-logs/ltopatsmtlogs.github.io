@@ -1,5 +1,5 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5JCuahjNjETYzdIOU_CQGEKCziYHSNwU7DtqCmoQNTIwjd9FiSm1FQdXmSlotqXe6/exec";
-const APP_BUILD_VERSION = "20261214v149";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
+const APP_BUILD_VERSION = "20261214v151";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2519,6 +2519,9 @@ function mergeSettingsSafely(localOrDefaultSettings, incomingSettings, preferInc
             ...(base.userPortalSchedules && typeof base.userPortalSchedules === 'object' ? base.userPortalSchedules : {}),
             ...(inc.userPortalSchedules && typeof inc.userPortalSchedules === 'object' ? inc.userPortalSchedules : {})
         },
+        customAccomplishments: Array.isArray(inc.customAccomplishments)
+            ? inc.customAccomplishments
+            : (Array.isArray(base.customAccomplishments) ? base.customAccomplishments : []),
         pendingTicketEdits: Array.isArray(inc.pendingTicketEdits)
             ? inc.pendingTicketEdits
             : (Array.isArray(base.pendingTicketEdits) ? base.pendingTicketEdits : []),
@@ -3188,7 +3191,7 @@ async function flushPendingSyncQueue(silent = true) {
                     method: "POST",
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
                     body: JSON.stringify(batchPayload)
-                }, 20000);
+                }, BATCH_CHUNK === 1 ? 12000 : 20000);
                 if (resp.ok) {
                     const rawText = await resp.text();
                     let resJson = {};
@@ -3389,6 +3392,13 @@ async function syncSharedCloudSettingsQuietly() {
                     if (document.getElementById("viewSettings")?.style.display !== "none" && !settingsHasUnsavedChanges) {
                         populateEnhancedSettingsUI();
                     }
+                    if (Array.isArray(AppState.settings.customAccomplishments)) {
+                        loadCustomAccomplishmentsStorage();
+                        if (document.getElementById('viewAccomplishment')?.style.display !== 'none' && !isAccomplishmentPreviewEditing) {
+                            renderCustomAccomplishmentsManageList();
+                            generateAccomplishmentReport();
+                        }
+                    }
                     checkIncomingNotificationsPopup();
                     renderPendingEditApprovalsPanel();
                     renderTable();
@@ -3439,6 +3449,10 @@ async function pollRealtimeUpdates(forceImmediate = false) {
     isPollingRealtime = true;
     realtimePollCycleCount++;
     try {
+        if (loadPendingSyncQueue().length > 0 && !isFlushingSyncQueue) {
+            await flushPendingSyncQueue(true);
+            if (loadPendingSyncQueue().length > 0) return;
+        }
         const shouldCheckSettings = forceImmediate || (realtimePollCycleCount % 2 === 1);
         const shouldCheckUsers = forceImmediate || (realtimePollCycleCount % 4 === 1);
         const logsPromise = fetchWithTimeout(`${getActiveSettingsAppsScriptUrl()}?action=getLogs&sheet=${encodeURIComponent(getActiveLogsWorksheetName())}&t=${Date.now()}`, { method: 'GET' }, 10000);
@@ -3453,10 +3467,6 @@ async function pollRealtimeUpdates(forceImmediate = false) {
         if (!logsResp.ok) return;
         const logsResult = await logsResp.json();
         if (isSavingTicket) return;
-        if (loadPendingSyncQueue().length > 0) {
-            await flushPendingSyncQueue(true);
-            if (loadPendingSyncQueue().length > 0) return;
-        }
 
         if (Array.isArray(logsResult)) {
             const validRows = logsResult.filter(item => !String(item.rowIndex || item['#'] || '').toUpperCase().startsWith('DATE:'));
@@ -3489,7 +3499,7 @@ async function pollRealtimeUpdates(forceImmediate = false) {
                 if (document.getElementById('viewReports')?.style.display !== 'none' && document.getElementById('repStartDate')?.value && document.getElementById('repEndDate')?.value) {
                     generateReport();
                 }
-                if (document.getElementById('viewAccomplishment')?.style.display !== 'none') {
+                if (document.getElementById('viewAccomplishment')?.style.display !== 'none' && !isAccomplishmentPreviewEditing) {
                     generateAccomplishmentReport();
                 }
             }
@@ -4997,37 +5007,43 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
     setPendingSettingsSync(true);
     activeCloudWriteCount++;
     lastCloudWriteAt = Date.now();
-    if (!options || !options.skipUiRefresh) {
-        populateDropdowns();
-        renderSettingsTables();
-    }
-
-    const scriptUrl = getActiveSettingsAppsScriptUrl();
-    const cachedAction = localStorage.getItem(LAST_WORKING_SAVE_SETTINGS_ACTION_KEY);
-    const actionCandidates = Array.from(new Set(
-        [cachedAction, "saveSettings", "updateSettings", "setSettings", "saveConfig", "writeSettings"].filter(Boolean)
-    ));
-
     let synced = false;
     let lastErr = "";
     lastSettingsSyncError = "";
-
-    for (const act of actionCandidates) {
-        try {
-            const { errMsg } = await sendSettingsPayloadToAppsScript(scriptUrl, act, AppState.settings);
-            if (!errMsg) {
-                synced = true;
-                localStorage.setItem(LAST_WORKING_SAVE_SETTINGS_ACTION_KEY, act);
-                setPendingSettingsSync(false);
-                break;
-            }
-            lastErr = errMsg;
-            if (!isUnknownActionErrorMessage(errMsg)) {
-                break;
-            }
-        } catch (e) {
-            lastErr = e && e.message ? e.message : "Network error";
+    try {
+        if (!options || !options.skipUiRefresh) {
+            populateDropdowns();
+            renderSettingsTables();
         }
+
+        const scriptUrl = getActiveSettingsAppsScriptUrl();
+        const cachedAction = localStorage.getItem(LAST_WORKING_SAVE_SETTINGS_ACTION_KEY);
+        const actionCandidates = Array.from(new Set(
+            [cachedAction, "saveSettings", "updateSettings", "setSettings", "saveConfig", "writeSettings"].filter(Boolean)
+        ));
+
+        for (const act of actionCandidates) {
+            try {
+                const { errMsg } = await sendSettingsPayloadToAppsScript(scriptUrl, act, AppState.settings);
+                if (!errMsg) {
+                    synced = true;
+                    localStorage.setItem(LAST_WORKING_SAVE_SETTINGS_ACTION_KEY, act);
+                    setPendingSettingsSync(false);
+                    break;
+                }
+                lastErr = errMsg;
+                if (!isUnknownActionErrorMessage(errMsg)) {
+                    break;
+                }
+            } catch (e) {
+                lastErr = e && e.message ? e.message : "Network error";
+            }
+        }
+    } catch (outerSettingsErr) {
+        lastErr = outerSettingsErr && outerSettingsErr.message ? outerSettingsErr.message : "Settings save error";
+    } finally {
+        lastCloudWriteAt = Date.now();
+        activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
     }
 
     if (synced && canEditGlobalSettings && !silent) {
@@ -5077,8 +5093,6 @@ async function saveAllSettingsToCloud(silent = false, options = {}) {
             }
         }
     }
-    lastCloudWriteAt = Date.now();
-    activeCloudWriteCount = Math.max(0, activeCloudWriteCount - 1);
     return synced;
 }
 
@@ -8861,30 +8875,49 @@ function exportReportCSV() {
 }
 
 function loadCustomAccomplishmentsStorage() {
+    let localList = [];
     try {
         const raw = localStorage.getItem(CUSTOM_ACCOMPLISHMENTS_KEY);
         if (raw) {
             const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-                customAccomplishments = parsed;
-                return;
-            }
+            if (Array.isArray(parsed)) localList = parsed;
         }
     } catch (e) {}
-    customAccomplishments = [];
+    const cloudList = (AppState.settings && Array.isArray(AppState.settings.customAccomplishments))
+        ? AppState.settings.customAccomplishments
+        : [];
+    if (cloudList.length > 0) {
+        const byId = new Map();
+        cloudList.forEach(item => { if (item && item.id) byId.set(item.id, item); });
+        localList.forEach(item => { if (item && item.id && !byId.has(item.id)) byId.set(item.id, item); });
+        customAccomplishments = Array.from(byId.values());
+    } else {
+        customAccomplishments = localList;
+    }
 }
 
-function saveCustomAccomplishmentsStorage() {
+function saveCustomAccomplishmentsStorage(syncToCloud = true) {
     try {
         localStorage.setItem(CUSTOM_ACCOMPLISHMENTS_KEY, JSON.stringify(customAccomplishments));
     } catch (e) {}
+    if (AppState && AppState.settings) {
+        AppState.settings.customAccomplishments = [...customAccomplishments];
+        persistLocalSettingsCache();
+        if (syncToCloud && typeof saveAllSettingsToCloud === 'function') {
+            saveAllSettingsToCloud(true, { skipUiRefresh: true });
+        }
+    }
 }
 
 function initAccomplishmentTab() {
+    loadCustomAccomplishmentsStorage();
     const startEl = document.getElementById('accStartDate');
     const endEl = document.getElementById('accEndDate');
     const customDateEl = document.getElementById('customAccDateInput');
-    if (customDateEl && !customDateEl.value) setSystemDateInputValue('customAccDateInput', getTodayISO());
+    const customDateDisplay = document.getElementById('customAccDateDisplay');
+    if ((customDateEl && !customDateEl.value) || (customDateDisplay && !customDateDisplay.value)) {
+        setSystemDateInputValue('customAccDateInput', (customDateEl && customDateEl.value) || getTodayISO());
+    }
 
     const scopeSel = document.getElementById('accAdminScope');
     if (scopeSel && !isSuperAdmin() && !isAdminTL()) {
@@ -8969,6 +9002,7 @@ function saveCustomAccomplishment(e) {
         showToast("Accomplishment added after portal ticket list.");
     }
 
+    try { localStorage.removeItem(getAccomplishmentManualEditKey()); } catch (e) {}
     saveCustomAccomplishmentsStorage();
     cancelEditCustomAccomplishment();
     renderCustomAccomplishmentsManageList();
@@ -9076,12 +9110,29 @@ function setAccomplishmentPreviewEditState(editing) {
     }
 }
 
+function getAccomplishmentManualEditKey() {
+    const startISO = document.getElementById('accStartDate')?.value || getTodayISO();
+    const endISO = document.getElementById('accEndDate')?.value || getTodayISO();
+    const scope = document.getElementById('accAdminScope')?.value || 'my';
+    const uname = String(currentUser?.username || 'user').trim().toLowerCase();
+    return `LTO_ACC_MANUAL_HTML_${uname}_${startISO}_${endISO}_${scope}`;
+}
+
 function toggleEditAccomplishmentPreview() {
     if (!document.getElementById("printableAccomplishmentDocument")) {
         generateAccomplishmentReport();
     }
-    setAccomplishmentPreviewEditState(!isAccomplishmentPreviewEditing);
-    showToast(isAccomplishmentPreviewEditing ? "Accomplishment report editing enabled." : "Edits applied.");
+    const wasEditing = isAccomplishmentPreviewEditing;
+    setAccomplishmentPreviewEditState(!wasEditing);
+    if (wasEditing) {
+        const container = document.getElementById("accomplishmentReportContainer");
+        if (container) {
+            try { localStorage.setItem(getAccomplishmentManualEditKey(), container.innerHTML); } catch (e) {}
+        }
+        showToast("Edits saved and applied.");
+    } else {
+        showToast("Accomplishment report editing enabled.");
+    }
 }
 
 function formatAccomplishmentPeriodHeading(startISO, endISO) {
@@ -10771,7 +10822,7 @@ async function commitTicketSubmission(newTicket, isEditing, idx, bypassApproval 
             try {
                 for (const actionName of actionCandidates) {
                     try {
-                        const { resData, errMsg } = await sendTicketPayloadToAppsScript(actionName, targetRowIdx, newTicket, 0, 25000);
+                        const { resData, errMsg } = await sendTicketPayloadToAppsScript(actionName, targetRowIdx, newTicket, 0, 12000);
                         if (!errMsg) {
                             localStorage.setItem(storageKey, actionName);
                             savedInCloud = true;
