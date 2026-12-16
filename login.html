@@ -89,6 +89,46 @@ function toggleLoginPasswordVisibility() {
     btn.textContent = isPassword ? 'Hide' : 'Show';
 }
 
+const DEFAULT_LOGIN_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec';
+window.__ltoPrewarmedCloudUsers = null;
+window.__ltoPrewarmUsersPromise = (async function prewarmCloudUsersOnLoad() {
+    try {
+        const urls = [DEFAULT_LOGIN_SCRIPT_URL];
+        try {
+            const sRaw = localStorage.getItem('LTO_CPAO_SETTINGS_2026');
+            const sObj = sRaw ? JSON.parse(sRaw) : null;
+            const savedUrl = sObj && sObj.integrations && String(sObj.integrations.appsScriptUrl || '').trim();
+            if (savedUrl && /^https?:\/\//i.test(savedUrl) && !urls.includes(savedUrl)) urls.push(savedUrl);
+        } catch (e) {}
+        for (let i = 0; i < urls.length; i++) {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
+            try {
+                const resp = await fetch(urls[i] + '?action=getUsers&sheet=Users&t=' + Date.now(), {
+                    method: 'GET',
+                    mode: 'cors',
+                    credentials: 'omit',
+                    cache: 'no-store',
+                    ...(ctrl ? { signal: ctrl.signal } : {})
+                });
+                if (resp.ok) {
+                    const txt = await resp.text();
+                    let data = null;
+                    try { data = txt ? JSON.parse(txt) : null; } catch (pe) {}
+                    const cloudUsers = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
+                    if (cloudUsers.length > 0) {
+                        window.__ltoPrewarmedCloudUsers = { users: cloudUsers, fetchedAt: Date.now() };
+                        return cloudUsers;
+                    }
+                }
+            } catch (e) {} finally {
+                if (tid) clearTimeout(tid);
+            }
+        }
+    } catch (e) {}
+    return null;
+})();
+
 document.getElementById('loginForm').addEventListener('submit', async function(e) {
     e.preventDefault();
     const u = document.getElementById('loginUsername').value.trim();
@@ -381,6 +421,25 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     };
 
     try {
+        if (window.__ltoPrewarmedCloudUsers && (Date.now() - window.__ltoPrewarmedCloudUsers.fetchedAt) < 45000 && Array.isArray(window.__ltoPrewarmedCloudUsers.users) && window.__ltoPrewarmedCloudUsers.users.length > 0) {
+            usersList = window.__ltoPrewarmedCloudUsers.users;
+            cloudUsersLoaded = true;
+            try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
+        } else if (window.__ltoPrewarmUsersPromise) {
+            if (btnText) btnText.textContent = 'Connecting to server...';
+            const prewarmed = await Promise.race([
+                window.__ltoPrewarmUsersPromise.catch(() => null),
+                new Promise(r => setTimeout(() => r(null), 15000))
+            ]);
+            if (Array.isArray(prewarmed) && prewarmed.length > 0) {
+                usersList = prewarmed;
+                cloudUsersLoaded = true;
+                try { localStorage.removeItem('LTO_CPAO_USERS_2026'); } catch (e) {}
+            }
+        }
+    } catch (e) {}
+
+    if (!cloudUsersLoaded) try {
         const candidateUrls = getCandidateScriptUrls();
         const attemptTimeouts = [18000, 22000];
         for (var ci = 0; ci < candidateUrls.length && !cloudUsersLoaded; ci++) {
@@ -432,7 +491,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(null);
-    window.location.href = 'index.html?v=20261215v164';
+    window.location.href = 'index.html?v=20261215v166';
 });
 </script>
 <script>
@@ -461,7 +520,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261215v164';
+    var CURRENT_LOGIN_BUILD = '20261215v166';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {

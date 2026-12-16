@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261215v164";
+const APP_BUILD_VERSION = "20261215v166";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -12206,19 +12206,19 @@ function renderTable() {
             <td><span class="chip-pill">${escapeHtml(t.platform)}</span></td>
             <td class="font-mono font-bold text-amber-400 whitespace-nowrap">${escapeHtml(t.referralNo)}</td>
             <td class="font-mono text-slate-300 whitespace-nowrap">${escapeHtml(formatCleanDate(t.dateReceived))}</td>
-            <td class="font-semibold text-white">${escapeHtml(t.category)}</td>
-            <td class="text-slate-300 text-[11px]">${escapeHtml(t.ticketType)}</td>
-            <td class="font-semibold text-slate-100">${escapeHtml(t.complainantName)}</td>
+            <td class="font-semibold text-white" title="${escapeHtml(t.category)}"><div class="cell-clamp-2">${escapeHtml(t.category)}</div></td>
+            <td class="text-slate-300 text-[11px]" title="${escapeHtml(t.ticketType)}"><div class="cell-clamp-2">${escapeHtml(t.ticketType)}</div></td>
+            <td class="font-semibold text-slate-100" title="${escapeHtml(t.complainantName)}"><div class="cell-clamp-2">${escapeHtml(t.complainantName)}</div></td>
             <td class="text-slate-300 text-[11px]" title="${escapeHtml(t.ticketDetails)}"><div class="cell-clamp-2">${escapeHtml(t.ticketDetails)}</div></td>
             <td class="text-slate-300 text-[11px]" title="${escapeHtml(t.responseDetails)}"><div class="cell-clamp-2">${escapeHtml(t.responseDetails)}</div></td>
-            <td class="text-[11px] text-sky-400 font-semibold">${escapeHtml(t.actionTaken)}</td>
+            <td class="text-[11px] text-sky-400 font-semibold" title="${escapeHtml(t.actionTaken)}"><div class="cell-clamp-2">${escapeHtml(t.actionTaken)}</div></td>
             <td class="text-center whitespace-nowrap">
                 <div class="flex flex-col items-center">
                     <span class="${badgeClass}">${escapeHtml(statusText)}</span>
                     ${timerBadgeHtml}
                 </div>
             </td>
-            <td class="text-[11px] text-slate-400 italic">${escapeHtml(t.remarks)}</td>
+            <td class="text-[11px] text-slate-400 italic" title="${escapeHtml(t.remarks)}"><div class="cell-clamp-2">${escapeHtml(t.remarks)}</div></td>
         `;
 
         rowsHtmlParts.push(`<tr${trClassAttr}${trStyleAttr}>${rowCellsHtml}</tr>`);

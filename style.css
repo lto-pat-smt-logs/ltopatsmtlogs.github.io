@@ -91,8 +91,19 @@ body.light-mode .glass-panel {
 
 .data-table.dense-rows td,
 .data-table.dense-rows th {
-    padding-top: 5px;
-    padding-bottom: 5px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+
+.data-table.dense-rows tbody tr {
+    height: 44px;
+    max-height: 44px;
+}
+
+.data-table.dense-rows .cell-clamp-2 {
+    -webkit-line-clamp: 2;
+    line-height: 1.25;
+    max-height: 2.5em;
 }
 
 .chip-pill {
@@ -133,6 +144,9 @@ body.light-mode .glass-panel {
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    word-break: break-word;
+    line-height: 1.3;
+    max-height: 2.6em;
 }
 
 .report-a4-page {
