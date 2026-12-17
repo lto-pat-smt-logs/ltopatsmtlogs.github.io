@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261216v167";
+const APP_BUILD_VERSION = "20261217v169";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2800,17 +2800,69 @@ function showCloudSyncSuccessBanner(title = "Cloud Sync Successful", message = "
     }, durationMs);
 }
 
+function getActiveSessionToken() {
+    try { return String(sessionStorage.getItem('LTO_SESSION_TOKEN') || '').trim(); } catch (e) { return ''; }
+}
+
+let __ltoReauthRedirecting = false;
+function handleSessionUnauthorized_(msg) {
+    if (__ltoReauthRedirecting) return;
+    __ltoReauthRedirecting = true;
+    try {
+        if (typeof showToast === 'function') {
+            showToast(msg || 'Your session has expired. Please sign in again. Queued items are kept safe.');
+        }
+    } catch (e) {}
+    try {
+        sessionStorage.removeItem('LTO_SESSION_TOKEN');
+        sessionStorage.removeItem('LTO_ACTIVE_USER');
+    } catch (e) {}
+    setTimeout(() => {
+        window.location.href = 'login.html';
+    }, 1200);
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let finalUrl = String(url || '');
+    const finalOptions = { ...options };
+    const isScriptUrl = /script\.google\.com|script\.googleusercontent\.com/i.test(finalUrl);
+    const token = isScriptUrl ? getActiveSessionToken() : '';
+
+    if (isScriptUrl && token) {
+        const method = String(finalOptions.method || 'GET').toUpperCase();
+        if (method === 'GET') {
+            if (!/[?&](sessionToken|token)=/i.test(finalUrl)) {
+                finalUrl += (finalUrl.includes('?') ? '&' : '?') + 'sessionToken=' + encodeURIComponent(token);
+            }
+        } else if (typeof finalOptions.body === 'string' && finalOptions.body.trim().startsWith('{')) {
+            try {
+                const parsed = JSON.parse(finalOptions.body);
+                if (parsed && typeof parsed === 'object' && !parsed.sessionToken) {
+                    parsed.sessionToken = token;
+                    finalOptions.body = JSON.stringify(parsed);
+                }
+            } catch (e) {}
+        }
+    }
+
     try {
-        return await fetch(url, {
-            ...options,
+        const resp = await fetch(finalUrl, {
+            ...finalOptions,
             mode: 'cors',
             credentials: 'omit',
             cache: 'no-store',
             ...(controller ? { signal: controller.signal } : {})
         });
+        if (isScriptUrl && resp && resp.ok && typeof resp.clone === 'function') {
+            resp.clone().text().then(txt => {
+                if (txt && txt.includes('"unauthorized":true')) {
+                    handleSessionUnauthorized_();
+                }
+            }).catch(() => {});
+        }
+        return resp;
     } finally {
         if (timer) clearTimeout(timer);
     }
@@ -2819,6 +2871,15 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
 function executeSystemLogout() {
     persistLocalSettingsCache();
     saveOffDatesStorage(false);
+    try {
+        const tok = getActiveSessionToken();
+        if (tok && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+            navigator.sendBeacon(
+                getActiveSettingsAppsScriptUrl(),
+                new Blob([JSON.stringify({ action: 'logout', sessionToken: tok })], { type: 'text/plain;charset=utf-8' })
+            );
+        }
+    } catch (e) {}
     sessionStorage.clear();
     localStorage.removeItem('LTO_ACTIVE_USER');
     window.location.href = 'login.html';
@@ -3889,6 +3950,7 @@ function setupSessionAndIdleGuards() {
             if (q.length > 0 && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
                 const payload = {
                     action: "batchAddLogs",
+                    sessionToken: getActiveSessionToken(),
                     sheet: getActiveLogsWorksheetName(),
                     autoMonthlyTabs: isAutoMonthlyTabsEnabled(),
                     requesterRole: currentUser && currentUser.role ? currentUser.role : "",
@@ -4904,26 +4966,40 @@ async function saveMyAccountForm(e) {
             const oldPass = document.getElementById('myAccountOldPass').value;
             const newPass = document.getElementById('myAccountNewPass').value;
             const confirmPass = document.getElementById('myAccountConfirmPass').value;
-            const actualExistingPass = String(
-                (storedUserRecord && (storedUserRecord.pass ?? storedUserRecord.password)) ??
-                currentUser.pass ??
-                currentUser.password ??
-                ''
-            );
-            if (oldPass !== actualExistingPass) { showSystemAlert("Password Error", "Your existing password is incorrect.", "❌"); return; }
-            if (!newPass || newPass !== confirmPass) { showSystemAlert("Password Error", "New Password and Confirm Password do not match.", "❌"); return; }
-            currentUser.pass = newPass;
-            currentUser.password = newPass;
+            if (!oldPass) { showSystemAlert("Password Error", "Please enter your existing password.", "❌"); return; }
+            if (!newPass || newPass.length < 8) { showSystemAlert("Password Error", "New password must be at least 8 characters.", "⚠️"); return; }
+            if (newPass !== confirmPass) { showSystemAlert("Password Error", "New Password and Confirm Password do not match.", "❌"); return; }
+            try {
+                const pwResp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify({
+                        action: "changeOwnPassword",
+                        sheet: "Users",
+                        currentPassword: oldPass,
+                        newPassword: newPass
+                    })
+                }, 15000);
+                const pwData = pwResp.ok ? await pwResp.json() : null;
+                if (!pwData || !pwData.ok) {
+                    showSystemAlert("Password Error", (pwData && pwData.error) || "Could not verify your existing password.", "❌");
+                    return;
+                }
+            } catch (pwErr) {
+                showSystemAlert("Connection Error", "Could not reach server to update password. Please try again.", "⚠️");
+                return;
+            }
         }
         currentUser.adminNo = deriveOperatorAdminNo(currentUser);
+        delete currentUser.pass;
+        delete currentUser.password;
 
         if (userIdx !== -1) {
             AppState.users[userIdx] = {
                 ...AppState.users[userIdx],
                 name: currentUser.name,
                 logColor: currentUser.logColor,
-                adminNo: currentUser.adminNo,
-                ...(isChangingPass ? { pass: currentUser.pass, password: currentUser.pass } : {})
+                adminNo: currentUser.adminNo
             };
         } else {
             AppState.users.push({ ...currentUser });
@@ -7516,7 +7592,7 @@ async function saveUserForm(e) {
     const editIdxStr = document.getElementById('editUserIndex').value;
     const editIdx = editIdxStr !== '' ? parseInt(editIdxStr, 10) : -1;
     const overridePass = document.getElementById('formUserOverridePass')?.value || '';
-    const existingPass = (editIdx >= 0 && AppState.users[editIdx]) ? (AppState.users[editIdx].pass || '') : '';
+    const existingPass = (editIdx >= 0 && AppState.users[editIdx]) ? '__KEEP__' : '';
     const pass = (editIdx >= 0 && AppState.users[editIdx]) ? (overridePass !== '' ? overridePass : existingPass) : (passInputVal || 'password123');
     const userData = { username, name, email, role, pass, defaultPortal, scheduledPortal, portalStartDate, portalEndDate, portalStartTime, portalEndTime, canReports, canDeleteLogs, canManageUsers, canAccessSettings, canFollowups, logColor };
 
@@ -12326,18 +12402,32 @@ async function deleteAllLogsForSelectedDate() {
         return;
     }
 
-    const accountRecord = (AppState.users || []).find(
-        u => String(u.username || '').trim() === String(currentUser.username || '').trim()
-    );
-    const expectedPass = String((accountRecord && (accountRecord.pass ?? accountRecord.password)) ?? currentUser.pass ?? '');
-
     showSystemPrompt(
         "Super Admin Password Required",
         `Enter your Super Admin password to delete ALL ${matchingIndices.length} ticket log(s) for ${filterMDY || dateFilter}:`,
-        (enteredPass) => {
+        async (enteredPass) => {
             if (enteredPass === null) return;
-            if (!expectedPass || enteredPass !== expectedPass) {
-                showSystemAlert("Authentication Failed", "Incorrect Super Admin password. Bulk delete cancelled.", "🔒");
+            if (!String(enteredPass || '').trim()) {
+                showSystemAlert("Authentication Failed", "Password is required. Bulk delete cancelled.", "🔒");
+                return;
+            }
+            try {
+                const vResp = await fetchWithTimeout(getActiveSettingsAppsScriptUrl(), {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify({
+                        action: "verifyCurrentPassword",
+                        sheet: "Users",
+                        password: enteredPass
+                    })
+                }, 15000);
+                const vData = vResp.ok ? await vResp.json() : null;
+                if (!vData || !vData.ok) {
+                    showSystemAlert("Authentication Failed", (vData && vData.error) || "Incorrect Super Admin password. Bulk delete cancelled.", "🔒");
+                    return;
+                }
+            } catch (vErr) {
+                showSystemAlert("Connection Error", "Could not verify password with server. Bulk delete cancelled.", "⚠️");
                 return;
             }
             showSystemConfirm(
