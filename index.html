@@ -29,7 +29,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css?v=20261217v170" />
+<link rel="stylesheet" href="style.css?v=20261217v172" />
 <style>
 .report-landscape-page {
     width: 85%;
@@ -204,6 +204,10 @@
         <button type="button" role="tab" aria-selected="false" id="tabBtnFollowups" onclick="switchMainTab('followups')" title="For Follow-ups (24H Expired &amp; Overdue)" aria-label="For Follow-ups" class="relative px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
             <span>⏰</span><span>Follow-ups</span>
             <span id="followupsTabBadge" class="hidden px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold leading-none">0</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" id="tabBtnApprovals" onclick="switchMainTab('approvals')" title="For Approval (Ticket Edit Requests &amp; History)" aria-label="For Approval" style="display: none;" class="relative px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
+            <span>⏳</span><span>For Approval</span>
+            <span id="approvalsTabBadge" class="hidden px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold leading-none">0</span>
         </button>
         <button type="button" role="tab" aria-selected="false" id="tabBtnAccomplishment" onclick="switchMainTab('accomplishment')" title="Accomplishment Report" aria-label="Accomplishment Report" class="px-3 py-2 text-xs font-bold text-slate-400 hover:text-white border-b-2 border-transparent flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer">
             <span>🏅</span><span>Accomplishment</span>
@@ -387,6 +391,65 @@
                         <button type="button" id="btnLogsLastPage" onclick="goToLogsPage(logsTotalPages)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded text-[11px] font-bold cursor-pointer">Last »</button>
                     </div>
                 </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- VIEW: FOR APPROVAL (Super Admin & AdminTL Only) -->
+    <section id="viewApprovals" class="flex-col gap-4" style="display: none;">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="glass-panel rounded-xl p-3.5 border border-amber-500/40">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Pending For Approval</p>
+                <p id="apvPendingCount" class="text-2xl font-extrabold text-amber-400 mt-1 font-mono">0</p>
+            </div>
+            <div class="glass-panel rounded-xl p-3.5 border border-emerald-500/40">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Approved (History)</p>
+                <p id="apvApprovedCount" class="text-2xl font-extrabold text-emerald-400 mt-1 font-mono">0</p>
+            </div>
+            <div class="glass-panel rounded-xl p-3.5 border border-rose-500/40">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-rose-400">Disapproved (History)</p>
+                <p id="apvDisapprovedCount" class="text-2xl font-extrabold text-rose-400 mt-1 font-mono">0</p>
+            </div>
+        </div>
+
+        <div class="glass-panel rounded-xl p-4 space-y-3 border border-amber-500/30">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-extrabold text-amber-300">⏳ Pending Ticket Edit Approvals</h2>
+                    <p class="text-[11px] text-slate-300">Edited ticket requests awaiting AdminTL / Super Admin review. Click View to compare the current and edited versions.</p>
+                </div>
+                <span class="text-[10px] text-slate-400 font-semibold">Super Admin &amp; AdminTL only</span>
+            </div>
+            <div id="approvalsPendingListContainer" class="space-y-2.5"></div>
+        </div>
+
+        <div class="glass-panel rounded-xl p-4 space-y-3 border border-slate-800">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-extrabold text-white">📜 Approval History</h2>
+                    <p class="text-[11px] text-slate-300">Recent approved and disapproved ticket edit decisions.</p>
+                </div>
+                <select id="approvalsHistoryFilter" onchange="renderApprovalsTabView()" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none">
+                    <option value="all">All Decisions</option>
+                    <option value="approved">Approved Only</option>
+                    <option value="disapproved">Disapproved Only</option>
+                </select>
+            </div>
+            <div class="overflow-auto max-h-[420px] rounded-lg border border-slate-800">
+                <table class="data-table">
+                    <thead class="sticky top-0 z-10">
+                        <tr>
+                            <th>DATE DECIDED</th>
+                            <th>REFERRAL / TICKET NO.</th>
+                            <th>REQUESTED BY</th>
+                            <th>DECISION</th>
+                            <th>DECIDED BY</th>
+                            <th>SUMMARY</th>
+                            <th>ACTIONS</th>
+                        </tr>
+                    </thead>
+                    <tbody id="approvalsHistoryTableBody"></tbody>
+                </table>
             </div>
         </div>
     </section>
@@ -2025,7 +2088,7 @@
 
 <div id="toastContainer" class="fixed bottom-16 right-4 z-[90] flex flex-col gap-2 pointer-events-none max-w-[calc(100vw-2rem)]"></div>
 
-<script src="app.js?v=20261217v170"></script>
+<script src="app.js?v=20261217v172"></script>
 
 <!-- QUICK SEARCH MODAL (Ctrl+K) -->
 <div id="quickSearchModal" class="modal-backdrop">
@@ -2053,5 +2116,22 @@
     </div>
 </div>
 
+<!-- MODAL: VIEW APPROVAL DIFF (CURRENT VS FOR APPROVAL EDITED VERSION) -->
+<div id="modalViewApprovalDiff" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-[130] flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-950/90">
+            <div class="min-w-0">
+                <h3 id="apvDiffModalTitle" class="text-sm font-extrabold text-white truncate">Ticket Edit Comparison</h3>
+                <p id="apvDiffModalSubtitle" class="text-[11px] text-slate-400 truncate"></p>
+            </div>
+            <button type="button" onclick="closeApprovalDiffModal()" class="text-slate-400 hover:text-white text-sm font-bold px-2 py-1 cursor-pointer">✕</button>
+        </div>
+        <div id="apvDiffModalBody" class="p-4 sm:p-5 overflow-y-auto space-y-3 flex-1"></div>
+        <div id="apvDiffModalFooter" class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-slate-800 bg-slate-950/80">
+            <button type="button" onclick="closeApprovalDiffModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold cursor-pointer">Close</button>
+            <div id="apvDiffModalActions" class="flex items-center gap-2"></div>
+        </div>
+    </div>
+</div>
 </body>
 </html>

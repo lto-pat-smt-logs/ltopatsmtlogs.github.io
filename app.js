@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261217v170";
+const APP_BUILD_VERSION = "20261217v172";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3037,6 +3037,7 @@ function updateUIPrivileges() {
     const btnSettings = document.getElementById('tabBtnSettings');
     const btnClipboard = document.getElementById('tabBtnClipboard');
     const btnFollowups = document.getElementById('tabBtnFollowups');
+    const btnApprovals = document.getElementById('tabBtnApprovals');
     const btnAccomplishment = document.getElementById('tabBtnAccomplishment');
     const btnBackendSheet = document.getElementById('btnOpenBackendSheet');
     if (btnBackendSheet) { btnBackendSheet.href = "https://docs.google.com/spreadsheets/d/1iZRRQhjPTGnXxBp9DsvEzB5BCkCLtBEMV3O2cuwy2ZU/edit?gid=481048906#gid=481048906"; btnBackendSheet.style.display = isSuperAdmin() ? 'inline-flex' : 'none'; }
@@ -3082,6 +3083,16 @@ function updateUIPrivileges() {
         if (!followupsEnabled) {
             const fuView = document.getElementById('viewFollowups');
             if (fuView && fuView.style.display !== 'none') {
+                switchMainTab('logs');
+            }
+        }
+    }
+    const hasApprovalAccess = isSuperAdmin() || isAdminTL();
+    if (btnApprovals) {
+        btnApprovals.style.display = hasApprovalAccess ? 'flex' : 'none';
+        if (!hasApprovalAccess) {
+            const apvView = document.getElementById('viewApprovals');
+            if (apvView && apvView.style.display !== 'none') {
                 switchMainTab('logs');
             }
         }
@@ -7667,6 +7678,7 @@ function switchMainTab(tabName) {
     if (tabName === 'reports' && !canUserGenerateReports()) { showSystemAlert("Access Denied", "You do not have permission to access the Reports Generator.", "🔒"); return; }
     if (tabName === 'clipboard' && !isResponderClipboardEnabled()) { showSystemAlert("Disabled Feature", "Responder Clipboard is currently turned OFF by the Superadmin.", "🔒"); return; }
     if (tabName === 'followups' && !isFollowupsTabEnabled()) { showSystemAlert("Disabled Feature", "For Follow-ups tab is currently turned OFF by the Superadmin.", "🔒"); return; }
+    if (tabName === 'approvals' && !isAdminTL() && !isSuperAdmin()) { showSystemAlert("Access Denied", "You do not have permission to access the For Approval tab.", "🔒"); return; }
     if (tabName === 'directory' && !isAdminTL() && !isSuperAdmin()) { showSystemAlert("Access Denied", "You do not have permission to access the LTO Directory.", "🔒"); return; }
     if (tabName === 'template' && !isAdminTL() && !isSuperAdmin()) { showSystemAlert("Access Denied", "You do not have permission to access the Endorsement Template Builder.", "🔒"); return; }
     if (tabName === 'users' && !canUserManageUsers()) { showSystemAlert("Access Denied", "You do not have permission to manage User Accounts.", "🔒"); return; }
@@ -7678,13 +7690,14 @@ function switchMainTab(tabName) {
     document.body.classList.remove('h-screen', 'overflow-hidden', 'lg:h-screen', 'lg:overflow-hidden');
     document.body.classList.add('min-h-screen');
 
-    ['logs', 'followups', 'accomplishment', 'reports', 'workflow', 'clipboard', 'workday', 'directory', 'template', 'users', 'settings'].forEach(t => {
+    ['logs', 'followups', 'approvals', 'accomplishment', 'reports', 'workflow', 'clipboard', 'workday', 'directory', 'template', 'users', 'settings'].forEach(t => {
         const view = document.getElementById('view' + t.charAt(0).toUpperCase() + t.slice(1));
         const btn = document.getElementById('tabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
         if (t === tabName) {
             if(view) view.style.display = 'flex';
             if(btn) { btn.classList.add('text-sky-400', 'border-sky-400'); btn.classList.remove('text-slate-400', 'border-transparent'); }
             if(t === 'followups') renderFollowupsView();
+            if(t === 'approvals') renderApprovalsTabView();
             if(t === 'directory') renderDirectoryTable();
             if(t === 'template') renderTemplateEditorUI();
             if(t === 'users') renderUsersTable();
@@ -10836,6 +10849,7 @@ function renderNotificationBellUI() {
                 <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
                     <span class="text-[10px] text-slate-500">${escapeHtml(req.requestedAt ? new Date(req.requestedAt).toLocaleString() : '')}</span>
                     <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="closeNotificationDropdown(); openApprovalDiffModal('pending', '${escapeHtml(req.id)}');" class="px-2.5 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-extrabold cursor-pointer">👁️ View</button>
                         <button type="button" onclick="approvePendingTicketEdit('${escapeHtml(req.id)}')" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-extrabold cursor-pointer">✅ Approve</button>
                         <button type="button" onclick="rejectPendingTicketEdit('${escapeHtml(req.id)}')" class="px-2.5 py-1 bg-rose-700 hover:bg-rose-600 text-white rounded text-[10px] font-extrabold cursor-pointer">❌ Disapprove</button>
                     </div>
@@ -10983,61 +10997,234 @@ function buildPendingEditDiffSummary(orig, prop) {
     return diffs.length > 0 ? diffs.join(' &bull; ') : 'Minor update';
 }
 
+function updateApprovalsTabBadge() {
+    const badge = document.getElementById('approvalsTabBadge');
+    if (!badge) return;
+    const isPrivileged = isSuperAdmin() || isAdminTL();
+    const count = isPrivileged ? getPendingTicketEditsList().length : 0;
+    if (count > 0) {
+        badge.textContent = String(count);
+        badge.classList.remove('hidden');
+    } else {
+        badge.textContent = '0';
+        badge.classList.add('hidden');
+    }
+}
+
+function buildCompactTicketSnapshot_(t) {
+    if (!t || typeof t !== 'object') return null;
+    return {
+        adminNo: String(t.adminNo || ''),
+        platform: String(t.platform || ''),
+        referralNo: String(t.referralNo || ''),
+        dateReceived: String(t.dateReceived || ''),
+        category: String(t.category || ''),
+        ticketType: String(t.ticketType || ''),
+        complainantName: String(t.complainantName || ''),
+        ticketDetails: String(t.ticketDetails || ''),
+        responseDetails: String(t.responseDetails || ''),
+        actionTaken: String(t.actionTaken || ''),
+        status: String(t.status || ''),
+        remarks: String(t.remarks || '')
+    };
+}
+
+function renderApprovalsTabView() {
+    updateApprovalsTabBadge();
+    const pendingContainer = document.getElementById('approvalsPendingListContainer');
+    const historyBody = document.getElementById('approvalsHistoryTableBody');
+    const cntPending = document.getElementById('apvPendingCount');
+    const cntApproved = document.getElementById('apvApprovedCount');
+    const cntDisapproved = document.getElementById('apvDisapprovedCount');
+    const filterEl = document.getElementById('approvalsHistoryFilter');
+    const filterVal = filterEl ? filterEl.value : 'all';
+
+    const pendingList = getPendingTicketEditsList();
+    const allHistory = getEditApprovalNotificationsList().slice().sort((a, b) => new Date(b.decidedAt || 0) - new Date(a.decidedAt || 0));
+    const approvedTotal = allHistory.filter(h => h && h.decision === 'approved').length;
+    const disapprovedTotal = allHistory.filter(h => h && h.decision === 'disapproved').length;
+
+    if (cntPending) cntPending.textContent = String(pendingList.length);
+    if (cntApproved) cntApproved.textContent = String(approvedTotal);
+    if (cntDisapproved) cntDisapproved.textContent = String(disapprovedTotal);
+
+    if (pendingContainer) {
+        if (pendingList.length === 0) {
+            pendingContainer.innerHTML = `<div class="bg-slate-950/60 border border-slate-800 rounded-xl p-6 text-center text-xs text-slate-400 italic">No pending ticket edit requests for approval.</div>`;
+        } else {
+            pendingContainer.innerHTML = pendingList.map(req => `
+                <div class="bg-slate-950/85 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div class="space-y-1.5 min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-extrabold">⏳ FOR APPROVAL</span>
+                            <span class="font-mono font-bold text-amber-300">#${escapeHtml(req.referralNo || 'N/A')}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 text-[10px] font-bold">${escapeHtml(req.requestedByName || req.requestedByUsername || 'Admin')}</span>
+                            <span class="text-[10px] text-slate-500">${escapeHtml(req.requestedAt ? new Date(req.requestedAt).toLocaleString() : '')}</span>
+                        </div>
+                        <div class="text-[11px] leading-relaxed break-words">${buildPendingEditDiffSummary(req.originalTicket, req.proposedTicket)}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        <button type="button" onclick="openApprovalDiffModal('pending', '${escapeHtml(req.id)}')" class="px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-[11px] font-extrabold cursor-pointer">👁️ View</button>
+                        <button type="button" onclick="approvePendingTicketEdit('${escapeHtml(req.id)}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-extrabold cursor-pointer">✅ Approve</button>
+                        <button type="button" onclick="rejectPendingTicketEdit('${escapeHtml(req.id)}')" class="px-3 py-1.5 bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-700/60 rounded-lg text-[11px] font-bold cursor-pointer">❌ Disapprove</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+    }
+
+    if (historyBody) {
+        const filteredHistory = allHistory.filter(h => {
+            if (!h) return false;
+            if (filterVal === 'approved') return h.decision === 'approved';
+            if (filterVal === 'disapproved') return h.decision === 'disapproved';
+            return true;
+        });
+        if (filteredHistory.length === 0) {
+            historyBody.innerHTML = `<tr><td colspan="7" class="text-center py-6 text-xs text-slate-400 italic">No approval history records yet.</td></tr>`;
+        } else {
+            historyBody.innerHTML = filteredHistory.map(h => {
+                const isApproved = h.decision === 'approved';
+                const badgeCls = isApproved
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+                const diffHtml = (h.originalTicket && h.proposedTicket)
+                    ? buildPendingEditDiffSummary(h.originalTicket, h.proposedTicket)
+                    : (h.diffSummaryHtml || 'Ticket edit decision recorded');
+                const hasSnap = !!(h.originalTicket || h.proposedTicket);
+                return `
+                    <tr>
+                        <td class="whitespace-nowrap text-[11px] text-slate-300">${escapeHtml(h.decidedAt ? new Date(h.decidedAt).toLocaleString() : '—')}</td>
+                        <td class="whitespace-nowrap font-mono font-bold text-amber-300">#${escapeHtml(h.referralNo || 'N/A')}</td>
+                        <td class="whitespace-nowrap text-[11px] text-sky-300 font-semibold">${escapeHtml(h.requestedByName || h.targetUsername || h.targetAdminNo || 'Admin')}</td>
+                        <td class="whitespace-nowrap"><span class="px-2 py-0.5 rounded border text-[10px] font-extrabold ${badgeCls}">${isApproved ? '✅ APPROVED' : '❌ DISAPPROVED'}</span></td>
+                        <td class="whitespace-nowrap text-[11px] text-slate-200">${escapeHtml(h.decidedBy || 'AdminTL / Super Admin')}</td>
+                        <td class="text-[11px] max-w-xs"><div class="cell-clamp-2">${diffHtml}</div></td>
+                        <td class="whitespace-nowrap">
+                            ${hasSnap
+                                ? `<button type="button" onclick="openApprovalDiffModal('history', '${escapeHtml(h.id)}')" class="px-2.5 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded text-[10px] font-bold cursor-pointer">👁️ View</button>`
+                                : `<span class="text-[10px] text-slate-500">—</span>`
+                            }
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    }
+}
+
+function openApprovalDiffModal(sourceType, itemId) {
+    const modal = document.getElementById('modalViewApprovalDiff');
+    const titleEl = document.getElementById('apvDiffModalTitle');
+    const subEl = document.getElementById('apvDiffModalSubtitle');
+    const bodyEl = document.getElementById('apvDiffModalBody');
+    const actionsEl = document.getElementById('apvDiffModalActions');
+    if (!modal || !bodyEl) return;
+
+    let item = null;
+    if (sourceType === 'pending') {
+        item = getPendingTicketEditsList().find(r => r && r.id === itemId);
+    } else {
+        item = getEditApprovalNotificationsList().find(h => h && h.id === itemId);
+    }
+    if (!item) {
+        showSystemAlert("Not Found", "Could not load this ticket edit comparison.", "ℹ️");
+        return;
+    }
+
+    const orig = item.originalTicket || {};
+    const prop = item.proposedTicket || {};
+    const refNo = item.referralNo || prop.referralNo || orig.referralNo || 'N/A';
+
+    if (titleEl) {
+        titleEl.textContent = sourceType === 'pending'
+            ? `For Approval — Ticket #${refNo}`
+            : `History (${String(item.decision || '').toUpperCase()}) — Ticket #${refNo}`;
+    }
+    if (subEl) {
+        const who = item.requestedByName || item.requestedByUsername || item.targetUsername || item.targetAdminNo || 'Admin';
+        const when = sourceType === 'pending'
+            ? (item.requestedAt ? `Requested: ${new Date(item.requestedAt).toLocaleString()}` : '')
+            : (item.decidedAt ? `Decided by ${item.decidedBy || 'AdminTL / Super Admin'} on ${new Date(item.decidedAt).toLocaleString()}` : '');
+        subEl.textContent = `Requested by: ${who}${when ? ' • ' + when : ''}`;
+    }
+
+    const fields = [
+        ['adminNo', 'Admin No.'],
+        ['platform', 'Platform'],
+        ['referralNo', 'Referral / Ticket No.'],
+        ['dateReceived', 'Date Received'],
+        ['category', 'Category'],
+        ['ticketType', 'Type of Ticket'],
+        ['complainantName', 'Name of Complainant'],
+        ['ticketDetails', 'Details of Ticket'],
+        ['responseDetails', 'Details of Response'],
+        ['actionTaken', 'Action Taken'],
+        ['status', 'Status'],
+        ['remarks', 'Remarks']
+    ];
+
+    const rowsHtml = fields.map(([key, label]) => {
+        const vOrig = String(orig[key] ?? '').trim();
+        const vProp = String(prop[key] ?? '').trim();
+        const changed = vOrig !== vProp;
+        const rowCls = changed ? 'border-amber-500/50 bg-amber-950/15' : 'border-slate-800 bg-slate-950/50';
+        return `
+            <div class="border ${rowCls} rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-extrabold uppercase tracking-wide ${changed ? 'text-amber-300' : 'text-slate-400'}">${escapeHtml(label)}</span>
+                    ${changed
+                        ? `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-extrabold">CHANGED</span>`
+                        : `<span class="text-[9px] text-slate-500 font-semibold">Unchanged</span>`
+                    }
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                    <div class="rounded-lg border ${changed ? 'border-rose-500/40 bg-rose-950/20' : 'border-slate-800 bg-slate-900/60'} p-2.5">
+                        <div class="text-[9px] font-bold uppercase tracking-wider ${changed ? 'text-rose-300' : 'text-slate-500'} mb-1">Current Version</div>
+                        <div class="whitespace-pre-wrap break-words text-slate-200">${escapeHtml(vOrig || '—')}</div>
+                    </div>
+                    <div class="rounded-lg border ${changed ? 'border-emerald-500/40 bg-emerald-950/20' : 'border-slate-800 bg-slate-900/60'} p-2.5">
+                        <div class="text-[9px] font-bold uppercase tracking-wider ${changed ? 'text-emerald-300' : 'text-slate-500'} mb-1">For Approval (Edited Version)</div>
+                        <div class="whitespace-pre-wrap break-words text-white">${escapeHtml(vProp || '—')}</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    bodyEl.innerHTML = rowsHtml;
+
+    if (actionsEl) {
+        if (sourceType === 'pending' && (isSuperAdmin() || isAdminTL())) {
+            actionsEl.innerHTML = `
+                <button type="button" onclick="approvePendingTicketEdit('${escapeHtml(item.id)}'); closeApprovalDiffModal();" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-extrabold cursor-pointer">✅ Approve</button>
+                <button type="button" onclick="rejectPendingTicketEdit('${escapeHtml(item.id)}'); closeApprovalDiffModal();" class="px-4 py-2 bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-700/60 rounded-lg text-xs font-bold cursor-pointer">❌ Disapprove</button>
+            `;
+        } else {
+            actionsEl.innerHTML = '';
+        }
+    }
+
+    modal.classList.remove('hidden');
+}
+
+function closeApprovalDiffModal() {
+    const modal = document.getElementById('modalViewApprovalDiff');
+    if (modal) modal.classList.add('hidden');
+}
+
 function renderPendingEditApprovalsPanel() {
     renderNotificationBellUI();
+    updateApprovalsTabBadge();
+    const apvView = document.getElementById('viewApprovals');
+    if (apvView && apvView.style.display !== 'none') {
+        renderApprovalsTabView();
+    }
+    // Keep inline panel hidden on the Logs tab so pending approvals live strictly in the "For Approval" tab + notifications
     const panel = document.getElementById('pendingEditApprovalsPanel');
-    if (!panel) return;
-    const list = getPendingTicketEditsList();
-    const isPrivileged = isSuperAdmin() || isAdminTL();
-
-    if (isPrivileged) {
-        if (list.length === 0) {
-            panel.classList.add('hidden');
-            panel.innerHTML = '';
-            return;
-        }
-        panel.classList.remove('hidden');
-        panel.innerHTML = `
-            <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 text-xs font-extrabold text-amber-300">
-                    <span>⏳</span>
-                    <span>Pending Ticket Edit Approvals (${list.length})</span>
-                </div>
-                <span class="text-[10px] text-slate-400">AdminTL / Super Admin review required</span>
-            </div>
-            <div class="space-y-2 max-h-56 overflow-y-auto">
-                ${list.map(req => `
-                    <div class="bg-slate-950/80 border border-slate-800 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div class="space-y-1 min-w-0 flex-1">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="font-mono font-bold text-amber-300">#${escapeHtml(req.referralNo || 'N/A')}</span>
-                                <span class="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 text-[10px] font-bold">${escapeHtml(req.requestedByName || req.requestedByUsername || 'Admin')}</span>
-                                <span class="text-[10px] text-slate-500">${escapeHtml(req.requestedAt ? new Date(req.requestedAt).toLocaleString() : '')}</span>
-                            </div>
-                            <div class="text-[11px] leading-relaxed break-words">${buildPendingEditDiffSummary(req.originalTicket, req.proposedTicket)}</div>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onclick="approvePendingTicketEdit('${escapeHtml(req.id)}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-extrabold cursor-pointer">✅ Approve</button>
-                            <button type="button" onclick="rejectPendingTicketEdit('${escapeHtml(req.id)}')" class="px-3 py-1.5 bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-700/60 rounded-lg text-[11px] font-bold cursor-pointer">❌ Disapprove</button>
-                        </div>
-                    </div>
-                `).join('')}
-            </div>
-        `;
-    } else {
-        const myUsername = String(currentUser.username || '').trim().toLowerCase();
-        const myPending = list.filter(req => String(req.requestedByUsername || '').trim().toLowerCase() === myUsername);
-        if (myPending.length === 0) {
-            panel.classList.add('hidden');
-            panel.innerHTML = '';
-            return;
-        }
-        panel.classList.remove('hidden');
-        panel.innerHTML = `
-            <div class="flex items-center justify-between gap-2 text-xs text-amber-300 font-semibold">
-                <span>⏳ You have <strong>${myPending.length}</strong> ticket edit(s) awaiting AdminTL / Super Admin approval (${myPending.map(r => '#' + escapeHtml(r.referralNo || 'N/A')).join(', ')}).</span>
-            </div>
-        `;
+    if (panel) {
+        panel.classList.add('hidden');
+        panel.innerHTML = '';
     }
 }
 
@@ -11067,10 +11254,13 @@ async function approvePendingTicketEdit(reqId) {
         reqId: reqId,
         targetUsername: req.requestedByUsername || '',
         targetAdminNo: req.requestedByAdminNo || '',
+        requestedByName: req.requestedByName || req.requestedByUsername || '',
         referralNo: req.referralNo || (req.proposedTicket && req.proposedTicket.referralNo) || '',
         decision: 'approved',
         decidedBy: currentUser.name || currentUser.username || 'AdminTL / Super Admin',
         decidedAt: new Date().toISOString(),
+        originalTicket: buildCompactTicketSnapshot_(req.originalTicket),
+        proposedTicket: buildCompactTicketSnapshot_(req.proposedTicket),
         read: false
     };
 
@@ -11129,10 +11319,13 @@ function rejectPendingTicketEdit(reqId) {
                 reqId: reqId,
                 targetUsername: req.requestedByUsername || '',
                 targetAdminNo: req.requestedByAdminNo || '',
+                requestedByName: req.requestedByName || req.requestedByUsername || '',
                 referralNo: req.referralNo || '',
                 decision: 'disapproved',
                 decidedBy: currentUser.name || currentUser.username || 'AdminTL / Super Admin',
                 decidedAt: new Date().toISOString(),
+                originalTicket: buildCompactTicketSnapshot_(req.originalTicket),
+                proposedTicket: buildCompactTicketSnapshot_(req.proposedTicket),
                 read: false
             };
 
