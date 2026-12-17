@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261217v169";
+const APP_BUILD_VERSION = "20261217v170";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -14021,6 +14021,11 @@ async function exportReportToPdfDirect(btnEl) {
                 backgroundColor: "#ffffff",
                 width: captureWidth,
                 windowWidth: Math.max(1280, captureWidth + 40),
+                onclone: (clonedDoc) => {
+                    const styleTag = clonedDoc.createElement('style');
+                    styleTag.textContent = '* { font-family: Arial, Helvetica, sans-serif !important; letter-spacing: normal !important; word-spacing: normal !important; font-kerning: none !important; font-variant-ligatures: none !important; }';
+                    clonedDoc.head.appendChild(styleTag);
+                },
                 logging: false
             });
 
@@ -14138,6 +14143,11 @@ async function exportEndorsementToPdfDirect(btnEl) {
                 scale: 2,
                 useCORS: true,
                 backgroundColor: "#ffffff",
+                onclone: (clonedDoc) => {
+                    const styleTag = clonedDoc.createElement('style');
+                    styleTag.textContent = '* { font-family: Arial, Helvetica, sans-serif !important; letter-spacing: normal !important; word-spacing: normal !important; font-kerning: none !important; font-variant-ligatures: none !important; }';
+                    clonedDoc.head.appendChild(styleTag);
+                },
                 logging: false
             });
 
