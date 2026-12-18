@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261218v173";
+const APP_BUILD_VERSION = "20261218v182";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -3794,7 +3794,7 @@ function computeTicketsFingerprint(list) {
         const t = list[i];
         const peId = t.extraData && t.extraData.pendingEdit ? t.extraData.pendingEdit.id : '';
         const decId = t.extraData && t.extraData.lastEditDecision ? t.extraData.lastEditDecision.id : '';
-        fp += `|${t.adminNo || ''};${t.platform || ''};${t.referralNo || ''};${t.dateReceived || ''};${t.status || ''};${t.category || ''};${t.ticketType || ''};${t.complainantName || ''};${t.ticketDetails || ''};${t.responseDetails || ''};${t.actionTaken || ''};${t.remarks || ''};${t.is24Hours ? 1 : 0};${peId};${decId}`;
+        fp += `|${t.adminNo || ''};${t.platform || ''};${t.referralNo || ''};${t.dateReceived || ''};${t.status || ''};${t.category || ''};${t.ticketType || ''};${t.inquiryComplaint || ''};${t.complainantName || ''};${t.ticketDetails || ''};${t.responseDetails || ''};${t.actionTaken || ''};${t.remarks || ''};${t.is24Hours ? 1 : 0};${peId};${decId}`;
     }
     return fp;
 }
@@ -5691,6 +5691,7 @@ function normalizeTicketObject(raw, idx) {
         dateReceived: cleanDate,
         category: String(raw.category || raw['CATEGORY'] || '').trim(),
         ticketType: String(raw.ticketType || raw['TYPE OF TICKET'] || '').trim(),
+        inquiryComplaint: String(raw.inquiryComplaint || raw['INQUIRY / COMPLAINT'] || '').trim(),
         complainantName: String(raw.complainantName || raw['NAME OF COMPLAINANT'] || '').trim(),
         ticketDetails: String(raw.ticketDetails || raw['DETAILS OF TICKET'] || '').trim(),
         responseDetails: String(raw.responseDetails || raw['DETAILS OF RESPONSE'] || '').trim(),
@@ -6853,7 +6854,7 @@ function renderTableHeadersAndColumns() {
     if(!headerRow) return;
     headerRow.innerHTML = `
         <th class="text-center">#</th><th class="text-center">ACTIONS</th><th>ADMIN NO.</th><th>PLATFORM</th>
-        <th>REFERRAL / TICKET NO.</th><th>DATE RECEIVED</th><th>CATEGORY</th><th>TYPE OF TICKET</th>
+        <th>REFERRAL / TICKET NO.</th><th>DATE RECEIVED</th><th>CATEGORY</th><th>TYPE OF TICKET</th><th>INQUIRY / COMPLAINT</th>
         <th>NAME OF COMPLAINANT</th><th>DETAILS OF TICKET</th><th>DETAILS OF RESPONSE</th><th>ACTION TAKEN</th>
         <th class="text-center">STATUS</th><th>REMARKS</th>
     `;
@@ -8664,7 +8665,7 @@ async function generateReport() {
     const periodAllLogs = [];
     const filtered = [];
 
-    const pushEnrichedEntry = (rawCat, rawPlat, rawAction, countVal, closedVal) => {
+    const pushEnrichedEntry = (rawCat, rawPlat, rawAction, countVal, closedVal, inquiryVal, complaintVal) => {
         const cnt = Number(countVal || 0);
         if (cnt <= 0) return;
         const aliasedCat = resolveSettingRenameAlias('categories', rawCat);
@@ -8691,7 +8692,9 @@ async function generateReport() {
             upperPlat,
             actionTaken: String(aliasedAction || '').trim(),
             count: cnt,
-            closedCount: Number(closedVal || 0)
+            closedCount: Number(closedVal || 0),
+            inquiryCount: Number(inquiryVal || 0),
+            complaintCount: Number(complaintVal || 0)
         };
         periodAllLogs.push(enriched);
 
@@ -8705,7 +8708,7 @@ async function generateReport() {
     if (summaryBuckets) {
         for (let b = 0; b < summaryBuckets.length; b++) {
             const bk = summaryBuckets[b];
-            pushEnrichedEntry(bk.category, bk.platform, bk.actionTaken || '', bk.total, bk.closed);
+            pushEnrichedEntry(bk.category, bk.platform, bk.actionTaken || '', bk.total, bk.closed, bk.inquiry || 0, bk.complaint || 0);
         }
         // Include any unsynced offline queued adds in the date range
         const pendingAdds = (loadPendingSyncQueue() || []).filter(q => !q.isEditing && q.ticketObj);
@@ -8718,7 +8721,8 @@ async function generateReport() {
             if (endISO && iso > endISO) continue;
             const rawStatus = String(t.status || '').trim().toLowerCase();
             const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
-            pushEnrichedEntry(t.category, t.platform, t.actionTaken || '', 1, isClosed ? 1 : 0);
+            const iqVal = String(t.inquiryComplaint || '').trim().toLowerCase();
+            pushEnrichedEntry(t.category, t.platform, t.actionTaken || '', 1, isClosed ? 1 : 0, iqVal === 'inquiry' ? 1 : 0, iqVal === 'complaint' ? 1 : 0);
         }
     } else {
         for (let i = 0; i < allTickets.length; i++) {
@@ -8732,7 +8736,8 @@ async function generateReport() {
             if (endISO && iso > endISO) continue;
             const rawStatus = String(t.status || '').trim().toLowerCase();
             const isClosed = rawStatus === 'closed' || rawStatus === 'resolved';
-            pushEnrichedEntry(t.category, t.platform, t.actionTaken || '', 1, isClosed ? 1 : 0);
+            const iqVal = String(t.inquiryComplaint || '').trim().toLowerCase();
+            pushEnrichedEntry(t.category, t.platform, t.actionTaken || '', 1, isClosed ? 1 : 0, iqVal === 'inquiry' ? 1 : 0, iqVal === 'complaint' ? 1 : 0);
         }
     }
 
@@ -8752,10 +8757,14 @@ async function generateReport() {
 
     // 1. Concern Category counts (all categories counted for group/summary tables; exclude "Feedback" only from Top 10)
     const concernCounts = Object.create(null);
+    const concernInquiryCounts = Object.create(null);
+    const concernComplaintCounts = Object.create(null);
     for (let i = 0; i < filtered.length; i++) {
         const cName = filtered[i].normCat;
         if (!cName || isStrictTicketOrIdValue(cName)) continue;
         concernCounts[cName] = (concernCounts[cName] || 0) + filtered[i].count;
+        concernInquiryCounts[cName] = (concernInquiryCounts[cName] || 0) + (filtered[i].inquiryCount || 0);
+        concernComplaintCounts[cName] = (concernComplaintCounts[cName] || 0) + (filtered[i].complaintCount || 0);
     }
 
     const sortedAllConcerns = Object.entries(concernCounts)
@@ -8808,7 +8817,7 @@ async function generateReport() {
             if (accountedCategoriesLower.has(lower)) return;
             accountedCategoriesLower.add(lower);
             const cnt = concernCounts[normC] || 0;
-            groupCategoryRows.push({ group: grp, category: normC, count: cnt });
+            groupCategoryRows.push({ group: grp, category: normC, count: cnt, inquiry: concernInquiryCounts[normC] || 0, complaint: concernComplaintCounts[normC] || 0 });
         });
     });
 
@@ -8818,19 +8827,21 @@ async function generateReport() {
             const lower = catLabel.toLowerCase();
             if (!accountedCategoriesLower.has(lower)) {
                 accountedCategoriesLower.add(lower);
-                groupCategoryRows.push({ group: "Other concerns", category: catLabel, count: cnt });
+                groupCategoryRows.push({ group: "Other concerns", category: catLabel, count: cnt, inquiry: concernInquiryCounts[catLabel] || 0, complaint: concernComplaintCounts[catLabel] || 0 });
             }
         });
     }
 
     groupCategoryRows.sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
     const groupSectionTotal = groupCategoryRows.reduce((sum, r) => sum + r.count, 0);
+    const groupSectionInquiryTotal = groupCategoryRows.reduce((sum, r) => sum + (r.inquiry || 0), 0);
+    const groupSectionComplaintTotal = groupCategoryRows.reduce((sum, r) => sum + (r.complaint || 0), 0);
     const smartLimits = getSmartReportRowLimits(getSelectedReportPaperSize());
     const GROUP_ROWS_PER_PAGE = smartLimits.groupRows;
     const groupChunks = [];
     if (groupCategoryRows.length === 0) {
         groupChunks.push({
-            rowsHtml: `<tr><td colspan="2" class="text-center text-slate-500 italic">No concern categories configured for the selected group.</td></tr>`
+            rowsHtml: `<tr><td colspan="4" class="text-center text-slate-500 italic">No concern categories configured for the selected group.</td></tr>`
         });
     } else {
         for (let i = 0; i < groupCategoryRows.length; i += GROUP_ROWS_PER_PAGE) {
@@ -8839,11 +8850,15 @@ async function generateReport() {
             const rowsMarkup = slice.map((row) => `
                 <tr>
                     <td class="font-semibold text-slate-900">${escapeHtml(row.category)}</td>
+                    <td class="text-right font-mono text-sky-700 font-semibold">${row.inquiry || 0}</td>
+                    <td class="text-right font-mono text-rose-700 font-semibold">${row.complaint || 0}</td>
                     <td class="text-right font-mono font-bold text-slate-900">${row.count}</td>
                 </tr>
             `).join('') + (isLast ? `
                 <tr class="report-total-row">
                     <td>GRAND TOTAL</td>
+                    <td class="text-right font-mono">${groupSectionInquiryTotal}</td>
+                    <td class="text-right font-mono">${groupSectionComplaintTotal}</td>
                     <td class="text-right font-mono">${groupSectionTotal}</td>
                 </tr>
             ` : '');
@@ -8870,8 +8885,10 @@ async function generateReport() {
                     <table class="report-summary-table">
                         <thead>
                             <tr>
-                                <th>Concern Category</th>
-                                <th class="w-28 text-right">Total</th>
+                                <th style="vertical-align:middle;">Concern Category</th>
+                                <th class="w-24 text-right" style="vertical-align:middle;">Inquiry</th>
+                                <th class="w-24 text-right" style="vertical-align:middle;">Complaint</th>
+                                <th class="w-24 text-right" style="vertical-align:middle;">Total</th>
                             </tr>
                         </thead>
                         <tbody>${chunk.rowsHtml}</tbody>
@@ -9110,7 +9127,7 @@ async function generateReport() {
         }).map(t => {
             const rs = String(t.status || '').trim().toLowerCase();
             const ic = (rs === 'closed' || rs === 'resolved') ? 1 : 0;
-            return { actionTaken: t.actionTaken || '', count: 1, closedCount: ic };
+            return { normCat: normalizeCategoryLabel(t.category), actionTaken: t.actionTaken || '', count: 1, closedCount: ic };
         })
         : filtered;
 
@@ -9206,6 +9223,256 @@ async function generateReport() {
         : `<tr><td colspan="5" class="text-center text-slate-500 italic">No CO office endorsements recorded in this period.</td></tr>`;
 
 
+
+    // 5C. Issues / Concerns by Region & Central Office (Region I -> NIR + Central Office)
+    const REPORT_REGIONS_ORDER = [
+        "REGION I", "REGION II", "REGION III", "REGION IV-A", "REGION IV-B",
+        "REGION V", "REGION VI", "REGION VII", "REGION VIII", "REGION IX",
+        "REGION X", "REGION XI", "REGION XII", "NCR", "CAR",
+        "CARAGA", "BARMM", "NIR", "CENTRAL OFFICE"
+    ];
+
+    const resolveCanonicalRegionMatrixKey = (actionTakenVal) => {
+        const rawAction = String(actionTakenVal || '').trim();
+        if (!rawAction) return '';
+        const regLbl = resolveEndorsedRegionLabel({ actionTaken: rawAction });
+        const checkStr = (regLbl + ' ' + rawAction).toUpperCase();
+
+        if (/\bREGION\s*(?:IV-?B|4-?B)\b|\bMIMAROPA\b/.test(checkStr)) return "REGION IV-B";
+        if (/\bREGION\s*(?:IV-?A|4-?A)\b|\bCALABARZON\b/.test(checkStr)) return "REGION IV-A";
+        if (/\bCARAGA\b|\bREGION\s*(?:XIII|13)\b/.test(checkStr)) return "CARAGA";
+        if (/\bREGION\s*(?:XII|12)\b|\bSOCCSKSARGEN\b/.test(checkStr)) return "REGION XII";
+        if (/\bREGION\s*(?:XI|11)\b|\bDAVAO\b/.test(checkStr)) return "REGION XI";
+        if (/\bREGION\s*(?:IX|9)\b|\bZAMBOANGA\b/.test(checkStr)) return "REGION IX";
+        if (/\bREGION\s*(?:VIII|8)\b|\bEASTERN\s+VISAYAS\b/.test(checkStr)) return "REGION VIII";
+        if (/\bREGION\s*(?:VII|7)\b|\bCENTRAL\s+VISAYAS\b/.test(checkStr)) return "REGION VII";
+        if (/\bREGION\s*(?:VI|6)\b|\bWESTERN\s+VISAYAS\b/.test(checkStr)) return "REGION VI";
+        if (/\bREGION\s*(?:III|3)\b|\bCENTRAL\s+LUZON\b/.test(checkStr)) return "REGION III";
+        if (/\bREGION\s*(?:II|2)\b|\bCAGAYAN\b/.test(checkStr)) return "REGION II";
+        if (/\bNIR\b|\bNEGROS\s+ISLAND\b/.test(checkStr)) return "NIR";
+        if (/\bNCR\b|\bNATIONAL\s+CAPITAL\b/.test(checkStr)) return "NCR";
+        if (/\bBARMM\b|\bBARRM\b|\bBANGSAMORO\b/.test(checkStr)) return "BARMM";
+        if (/\bCAR\b|\bCORDILLERA\b/.test(checkStr)) return "CAR";
+        if (/\bREGION\s*(?:X|10)\b|\bNORTHERN\s+MINDANAO\b/.test(checkStr)) return "REGION X";
+        if (/\bREGION\s*(?:V|5)\b|\bBICOL\b/.test(checkStr)) return "REGION V";
+        if (/\bREGION\s*(?:I|1)\b|\bILOCOS\b/.test(checkStr)) return "REGION I";
+
+        const coLbl = resolveEndorsedCoOfficeLabel({ actionTaken: rawAction });
+        if (coLbl || /\bCENTRAL\s+OFFICE\b/.test(checkStr) || /\bENDORSE/i.test(rawAction)) return "CENTRAL OFFICE";
+        return '';
+    };
+
+    const regionMatrixData = Object.create(null);
+    REPORT_REGIONS_ORDER.forEach(rk => {
+        regionMatrixData[rk] = { cats: Object.create(null), total: 0, resolved: 0, pending: 0 };
+    });
+
+    for (let i = 0; i < endorseSource.length; i++) {
+        const item = endorseSource[i];
+        const rk = resolveCanonicalRegionMatrixKey(item.actionTaken);
+        if (!rk || !regionMatrixData[rk]) continue;
+        const cName = String(item.normCat || 'Unspecified').trim() || 'Unspecified';
+        if (isStrictTicketOrIdValue(cName)) continue;
+        const cnt = Number(item.count || 0);
+        const cls = Number(item.closedCount || 0);
+        const pend = Math.max(0, cnt - cls);
+        const bucket = regionMatrixData[rk];
+        if (!bucket.cats[cName]) bucket.cats[cName] = { category: cName, total: 0, resolved: 0, pending: 0 };
+        bucket.cats[cName].total += cnt;
+        bucket.cats[cName].resolved += cls;
+        bucket.cats[cName].pending += pend;
+        bucket.total += cnt;
+        bucket.resolved += cls;
+        bucket.pending += pend;
+    }
+
+    const regionMatrixLists = Object.create(null);
+    let rmGrandRec = 0, rmGrandRes = 0, rmGrandPend = 0;
+    REPORT_REGIONS_ORDER.forEach(rk => {
+        const b = regionMatrixData[rk];
+        rmGrandRec += b.total;
+        rmGrandRes += b.resolved;
+        rmGrandPend += b.pending;
+        regionMatrixLists[rk] = Object.values(b.cats).sort((a, b) => b.total - a.total || a.category.localeCompare(b.category));
+    });
+
+    // Filter out blank regions (0 endorsements) & separate Central Office into its own table
+    const activeRegionalKeys = REPORT_REGIONS_ORDER.filter(rk => rk !== "CENTRAL OFFICE" && regionMatrixData[rk].total > 0);
+    const coData = regionMatrixData["CENTRAL OFFICE"];
+    const coList = regionMatrixLists["CENTRAL OFFICE"] || [];
+
+    const buildRegionTableCardHtml = (tableRegions) => {
+        if (!tableRegions || tableRegions.length === 0) return '';
+        const maxRows = Math.max(1, ...tableRegions.map(rk => (regionMatrixLists[rk] || []).length));
+        const pageWidthPct = (100 / tableRegions.length).toFixed(4);
+
+        const groupHeaderCells = tableRegions.map(rk => `
+            <th colspan="4" class="text-center font-extrabold tracking-wide" style="vertical-align:middle;background:#0f172a;color:#ffffff;border:1px solid #334155;font-size:9px;padding:5px 4px;width:${pageWidthPct}%;">
+                ${escapeHtml(rk)}
+            </th>
+        `).join('');
+
+        const subHeaderCells = tableRegions.map(() => `
+            <th style="vertical-align:middle;background:#1e293b;color:#f8fafc;border:1px solid #334155;font-size:7px;padding:3px 3px;text-align:left;">CATEGORY</th>
+            <th style="vertical-align:middle;background:#1e293b;color:#7dd3fc;border:1px solid #334155;font-size:6.5px;padding:3px 2px;text-align:center;" title="Received">RECEIVED</th>
+            <th style="vertical-align:middle;background:#1e293b;color:#6ee7b7;border:1px solid #334155;font-size:6.5px;padding:3px 2px;text-align:center;" title="Resolved">RESOLVED</th>
+            <th style="vertical-align:middle;background:#1e293b;color:#fda4af;border:1px solid #334155;font-size:6.5px;padding:3px 2px;text-align:center;" title="Pending">PENDING</th>
+        `).join('');
+
+        const bodyRows = [];
+        for (let rIdx = 0; rIdx < maxRows; rIdx++) {
+            const rowBg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+            const cells = tableRegions.map(rk => {
+                const entry = (regionMatrixLists[rk] || [])[rIdx];
+                if (!entry) {
+                    return `
+                        <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 4px;font-size:7.5px;background:${rowBg};"></td>
+                        <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 2px;font-size:7.5px;background:${rowBg};"></td>
+                        <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 2px;font-size:7.5px;background:${rowBg};"></td>
+                        <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 2px;font-size:7.5px;background:${rowBg};"></td>
+                    `;
+                }
+                return `
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 4px;font-size:7.5px;line-height:1.2;color:#0f172a;font-weight:600;background:${rowBg};word-break:break-word;" title="${escapeHtml(entry.category)}">${escapeHtml(entry.category)}</td>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 2px;font-size:7.5px;text-align:center;font-family:monospace;font-weight:700;color:#1e3a8a;background:${rowBg};">${entry.total}</td>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 2px;font-size:7.5px;text-align:center;font-family:monospace;font-weight:700;color:#065f46;background:${rowBg};">${entry.resolved}</td>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 2px;font-size:7.5px;text-align:center;font-family:monospace;font-weight:700;color:#9f1239;background:${rowBg};">${entry.pending}</td>
+                `;
+            }).join('');
+            bodyRows.push(`<tr>${cells}</tr>`);
+        }
+
+        const totalCells = tableRegions.map(rk => {
+            const b = regionMatrixData[rk];
+            return `
+                <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 4px;font-size:7.5px;font-weight:800;color:#0f172a;background:#e2e8f0;">TOTAL</td>
+                <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 2px;font-size:7.5px;text-align:center;font-family:monospace;font-weight:800;color:#1e3a8a;background:#dbeafe;">${b.total}</td>
+                <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 2px;font-size:7.5px;text-align:center;font-family:monospace;font-weight:800;color:#065f46;background:#d1fae5;">${b.resolved}</td>
+                <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 2px;font-size:7.5px;text-align:center;font-family:monospace;font-weight:800;color:#9f1239;background:#ffe4e6;">${b.pending}</td>
+            `;
+        }).join('');
+
+        const colgroupHtml = tableRegions.map(() => {
+            const g = 100 / tableRegions.length;
+            return `<col style="width:${(g * 0.52).toFixed(2)}%;" /><col style="width:${(g * 0.16).toFixed(2)}%;" /><col style="width:${(g * 0.16).toFixed(2)}%;" /><col style="width:${(g * 0.16).toFixed(2)}%;" />`;
+        }).join('');
+
+        const rangeLabel = tableRegions.length > 1
+            ? `${escapeHtml(tableRegions[0])} — ${escapeHtml(tableRegions[tableRegions.length - 1])}`
+            : escapeHtml(tableRegions[0]);
+
+        return `
+            <div class="space-y-1">
+                <div style="font-size:8px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.04em;">${rangeLabel}</div>
+                <table class="region-matrix-table" style="width:100%;border-collapse:collapse;table-layout:fixed;">
+                    <colgroup>${colgroupHtml}</colgroup>
+                    <thead>
+                        <tr>${groupHeaderCells}</tr>
+                        <tr>${subHeaderCells}</tr>
+                    </thead>
+                    <tbody>
+                        ${bodyRows.join('')}
+                        <tr>${totalCells}</tr>
+                    </tbody>
+                </table>
+            </div>
+        `;
+    };
+
+    const buildCentralOfficeTableCardHtml = () => {
+        if (!coData || coData.total <= 0) return '';
+        const coRows = coList.map((entry, rIdx) => {
+            const rowBg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+            return `
+                <tr>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 6px;font-size:8px;color:#0f172a;font-weight:600;background:${rowBg};">${escapeHtml(entry.category)}</td>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 4px;font-size:8px;text-align:center;font-family:monospace;font-weight:700;color:#1e3a8a;background:${rowBg};">${entry.total}</td>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 4px;font-size:8px;text-align:center;font-family:monospace;font-weight:700;color:#065f46;background:${rowBg};">${entry.resolved}</td>
+                    <td style="vertical-align:middle;border:1px solid #cbd5e1;padding:3px 4px;font-size:8px;text-align:center;font-family:monospace;font-weight:700;color:#9f1239;background:${rowBg};">${entry.pending}</td>
+                </tr>
+            `;
+        }).join('');
+        return `
+            <div class="space-y-1">
+                <div style="font-size:8px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.04em;">CENTRAL OFFICE (Non-Region Endorsements)</div>
+                <table class="region-matrix-table" style="width:100%;border-collapse:collapse;table-layout:fixed;">
+                    <colgroup><col style="width:64%;" /><col style="width:12%;" /><col style="width:12%;" /><col style="width:12%;" /></colgroup>
+                    <thead>
+                        <tr><th colspan="4" class="text-center font-extrabold tracking-wide" style="vertical-align:middle;background:#0f172a;color:#ffffff;border:1px solid #334155;font-size:9px;padding:5px 4px;">CENTRAL OFFICE</th></tr>
+                        <tr>
+                            <th style="vertical-align:middle;background:#1e293b;color:#f8fafc;border:1px solid #334155;font-size:7px;padding:3px 6px;text-align:left;">CATEGORY</th>
+                            <th style="vertical-align:middle;background:#1e293b;color:#7dd3fc;border:1px solid #334155;font-size:7px;padding:3px 4px;text-align:center;">RECEIVED</th>
+                            <th style="vertical-align:middle;background:#1e293b;color:#6ee7b7;border:1px solid #334155;font-size:7px;padding:3px 4px;text-align:center;">RESOLVED</th>
+                            <th style="vertical-align:middle;background:#1e293b;color:#fda4af;border:1px solid #334155;font-size:7px;padding:3px 4px;text-align:center;">PENDING</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${coRows}
+                        <tr>
+                            <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 6px;font-size:8px;font-weight:800;color:#0f172a;background:#e2e8f0;">TOTAL</td>
+                            <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 4px;font-size:8px;text-align:center;font-family:monospace;font-weight:800;color:#1e3a8a;background:#dbeafe;">${coData.total}</td>
+                            <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 4px;font-size:8px;text-align:center;font-family:monospace;font-weight:800;color:#065f46;background:#d1fae5;">${coData.resolved}</td>
+                            <td style="vertical-align:middle;border:1px solid #94a3b8;padding:3px 4px;font-size:8px;text-align:center;font-family:monospace;font-weight:800;color:#9f1239;background:#ffe4e6;">${coData.pending}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        `;
+    };
+
+    // Build individual tables (4 active regions per table) + separate Central Office table
+    const REGIONS_PER_TABLE = 4;
+    const allMatrixTableCards = [];
+    for (let i = 0; i < activeRegionalKeys.length; i += REGIONS_PER_TABLE) {
+        allMatrixTableCards.push(buildRegionTableCardHtml(activeRegionalKeys.slice(i, i + REGIONS_PER_TABLE)));
+    }
+    const coCardHtml = buildCentralOfficeTableCardHtml();
+    if (coCardHtml) allMatrixTableCards.push(coCardHtml);
+
+    // Pair 2 tables per landscape page to save paper
+    const TABLES_PER_PAGE = 2;
+    const matrixPageGroups = [];
+    for (let i = 0; i < allMatrixTableCards.length; i += TABLES_PER_PAGE) {
+        matrixPageGroups.push(allMatrixTableCards.slice(i, i + TABLES_PER_PAGE));
+    }
+
+    const regionCategoryMatrixPagesHtml = matrixPageGroups.length > 0
+        ? matrixPageGroups.map((cardsPair, pageIdx) => {
+            const isLastPage = pageIdx === matrixPageGroups.length - 1;
+            const grandBarHtml = isLastPage ? `
+                <div style="display:flex;justify-content:flex-end;gap:12px;margin-top:8px;padding:6px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-size:9px;font-weight:800;color:#0f172a;">
+                    <span style="text-transform:uppercase;color:#475569;">All Active Regions + CO Grand Total:</span>
+                    <span style="color:#1e3a8a;font-family:monospace;">RECEIVED: ${rmGrandRec}</span>
+                    <span style="color:#065f46;font-family:monospace;">RESOLVED: ${rmGrandRes}</span>
+                    <span style="color:#9f1239;font-family:monospace;">PENDING: ${rmGrandPend}</span>
+                </div>
+            ` : '';
+            return `
+                <div class="report-landscape-page report-page-break">
+                    <div class="report-chart-card space-y-3" style="padding:12px 14px;">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 pb-2">
+                            <div>
+                                <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">CONCERNS BY REGION &amp; CENTRAL OFFICE — CATEGORY BREAKDOWN</h4>
+                                <p class="text-[9.5px] text-slate-600 mt-0.5">Period: <span class="font-mono font-bold">${isoToMMDDYYYY(startISO)} — ${isoToMMDDYYYY(endISO)}</span> • Active regions with endorsements only (blank regions hidden)</p>
+                            </div>
+                            <span class="region-matrix-page-pill text-[9px] font-bold uppercase px-2 py-1 rounded bg-slate-100 border border-slate-300 text-slate-700" style="display:inline-flex;align-items:center;justify-content:center;line-height:1;">Page ${pageIdx + 1} of ${matrixPageGroups.length}</span>
+                        </div>
+                        <div class="space-y-4">
+                            ${cardsPair.join('')}
+                        </div>
+                        ${grandBarHtml}
+                    </div>
+                </div>
+            `;
+        }).join('')
+        : `
+            <div class="report-landscape-page report-page-break">
+                <div class="report-chart-card space-y-2" style="padding:12px 14px;">
+                    <h4 class="report-chart-title" style="margin:0;border:none;padding:0;">CONCERNS BY REGION &amp; CENTRAL OFFICE — CATEGORY BREAKDOWN</h4>
+                    <p class="text-xs text-slate-500 italic py-4 text-center">No regional or Central Office endorsements recorded in this period.</p>
+                </div>
+            </div>
+        `;
 
     const cfg = AppState.settings.reportConfig || {};
     const headerHtml = buildReportPageHeaderHtml(cfg, startISO, endISO, overallEfficiency, resolvedCount, totalReceived, cfg.title || "EXECUTIVE RESOLUTION & PORTAL PERFORMANCE REPORT");
@@ -9333,6 +9600,9 @@ async function generateReport() {
             </div>
         </div>
 
+        <!-- 4C. CONCERNS BY REGION & CENTRAL OFFICE (CATEGORY BREAKDOWN, LANDSCAPE PAGINATED) -->
+        ${regionCategoryMatrixPagesHtml}
+
         <!-- 5. MASTER LIST OF CONCERNS & TALLY PER PORTAL (LANDSCAPE PAGINATED) -->
         ${isArtaReportFilter ? `
         <div class="report-chart-card report-portal-endorse-card space-y-2">
@@ -9347,6 +9617,27 @@ async function generateReport() {
     `;
     try { autoFitReportPagesForPrint(docEl); } catch (e) {}
 }
+async function regenerateReportFresh(btnEl) {
+    const origHtml = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '⏳ Regenerating...';
+    }
+    try {
+        window.__ltoReportSummaryCache = { key: '', ts: 0, buckets: null };
+        await generateReport();
+        if (typeof showToast === 'function') showToast('Report regenerated with latest data!', 'success');
+    } catch (err) {
+        console.error('Regenerate report error:', err);
+        if (typeof showToast === 'function') showToast('Could not regenerate report.', 'error');
+    } finally {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = origHtml || '🔄 Regenerate Report';
+        }
+    }
+}
+
 function exportReportCSV() {
     if (!canUserGenerateReports()) return;
     const rawStart = document.getElementById('repStartDate')?.value || '';
@@ -9369,8 +9660,8 @@ function exportReportCSV() {
         return true;
     });
 
-    let csv = 'Admin No,Platform,Ticket No,Date Received,Category Group,Category,Type,Complainant,Details,Response,Action Taken,Status,Remarks\n' +
-        filtered.map(t => `"${t.adminNo || ''}","${t.platform || ''}","${t.referralNo || ''}","${t.dateReceived || ''}","${getGroupForCategory(t.category)}","${t.category || ''}","${t.ticketType || ''}","${t.complainantName || ''}","${(t.ticketDetails || '').replace(/"/g, '""')}","${(t.responseDetails || '').replace(/"/g, '""')}","${t.actionTaken || ''}","${t.status || ''}","${(t.remarks || '').replace(/"/g, '""')}"`).join('\n');
+    let csv = 'Admin No,Platform,Ticket No,Date Received,Category Group,Category,Type,Inquiry/Complaint,Complainant,Details,Response,Action Taken,Status,Remarks\n' +
+        filtered.map(t => `"${t.adminNo || ''}","${t.platform || ''}","${t.referralNo || ''}","${t.dateReceived || ''}","${getGroupForCategory(t.category)}","${t.category || ''}","${t.ticketType || ''}","${t.inquiryComplaint || ''}","${t.complainantName || ''}","${(t.ticketDetails || '').replace(/"/g, '""')}","${(t.responseDetails || '').replace(/"/g, '""')}","${t.actionTaken || ''}","${t.status || ''}","${(t.remarks || '').replace(/"/g, '""')}"`).join('\n');
     let blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     let a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -9860,6 +10151,7 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
     const platformClean = String(t.platform || '').trim();
     const categoryClean = String(t.category || '').trim();
     const ticketTypeClean = String(t.ticketType || '').trim();
+    const inquiryComplaintClean = String(t.inquiryComplaint || '').trim();
     const complainantClean = String(t.complainantName || '').trim();
     const ticketDetailsClean = String(t.ticketDetails || '').trim();
     const responseDetailsClean = String(t.responseDetails || '').trim();
@@ -9891,6 +10183,7 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
         dateReceived: formattedDate,
         category: categoryClean,
         ticketType: ticketTypeClean,
+        inquiryComplaint: inquiryComplaintClean,
         complainantName: complainantClean,
         complainant: complainantClean,
         ticketDetails: ticketDetailsClean,
@@ -9909,6 +10202,7 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
             dateReceived: formattedDate,
             category: categoryClean,
             ticketType: ticketTypeClean,
+            inquiryComplaint: inquiryComplaintClean,
             complainantName: complainantClean,
             ticketDetails: ticketDetailsClean,
             responseDetails: responseDetailsClean,
@@ -9925,6 +10219,7 @@ function buildTicketPayload(actionName, targetRowIdx, t) {
         "DATE RECEIVED": formattedDate,
         "CATEGORY": categoryClean,
         "TYPE OF TICKET": ticketTypeClean,
+        "INQUIRY / COMPLAINT": inquiryComplaintClean,
         "NAME OF COMPLAINANT": complainantClean,
         "DETAILS OF TICKET": ticketDetailsClean,
         "DETAILS OF RESPONSE": responseDetailsClean,
@@ -9990,6 +10285,8 @@ function openAddModal() {
         setSystemDateInputValue('formDateReceived', draft.dateReceived);
         document.getElementById('formCategorySearch').value = draft.category;
         document.getElementById('formTicketType').value = draft.ticketType;
+        const iqDraftEl = document.getElementById('formInquiryComplaint');
+        if (iqDraftEl) iqDraftEl.value = draft.inquiryComplaint || '';
         document.getElementById('formComplainantName').value = draft.complainantName;
         document.getElementById('formTicketDetails').value = draft.ticketDetails;
         document.getElementById('formResponseDetails').value = draft.responseDetails;
@@ -10112,6 +10409,13 @@ function openEditModal(idx) {
         typeSel.value = '';
     }
 
+    const iqSel = document.getElementById('formInquiryComplaint');
+    if (iqSel) {
+        const iqVal = String(t.inquiryComplaint || '').trim();
+        const iqMatch = Array.from(iqSel.options).find(o => o.value.trim().toLowerCase() === iqVal.toLowerCase());
+        iqSel.value = iqMatch ? iqMatch.value : '';
+    }
+
     document.getElementById('formComplainantName').value = t.complainantName;
     document.getElementById('formTicketDetails').value = t.ticketDetails;
     document.getElementById('formResponseDetails').value = t.responseDetails;
@@ -10161,6 +10465,7 @@ function closeTicketModal() {
             dateReceived: document.getElementById('formDateReceived')?.value || getTodayISO(),
             category: document.getElementById('formCategorySearch')?.value || '',
             ticketType: document.getElementById('formTicketType')?.value || '',
+            inquiryComplaint: document.getElementById('formInquiryComplaint')?.value || '',
             complainantName: document.getElementById('formComplainantName')?.value || '',
             ticketDetails: document.getElementById('formTicketDetails')?.value || '',
             responseDetails: document.getElementById('formResponseDetails')?.value || '',
@@ -10341,6 +10646,7 @@ function buildTicketExactSignature(t) {
         norm(t.dateReceived, true),
         norm(t.category),
         norm(t.ticketType),
+        norm(t.inquiryComplaint),
         norm(t.complainantName),
         norm(t.ticketDetails),
         norm(t.responseDetails),
@@ -10373,6 +10679,7 @@ function saveTicketForm(e) {
         { id: 'formDateReceived', label: 'Date Received' },
         { id: 'formCategorySearch', label: 'Concern Category' },
         { id: 'formTicketType', label: 'Type of Ticket' },
+        { id: 'formInquiryComplaint', label: 'Inquiry / Complaint' },
         { id: 'formComplainantName', label: 'Name of Complainant' },
         { id: 'formTicketDetails', label: 'Details of Ticket' },
         { id: 'formResponseDetails', label: 'Details of Response' },
@@ -10442,6 +10749,7 @@ function saveTicketForm(e) {
         dateReceived: isoToMMDDYYYY(document.getElementById('formDateReceived').value),
         category: (document.getElementById('formCategorySearch')?.value || '').trim(),
         ticketType: document.getElementById('formTicketType').value.trim(),
+        inquiryComplaint: (document.getElementById('formInquiryComplaint')?.value || '').trim(),
         complainantName: document.getElementById('formComplainantName').value.trim(),
         ticketDetails: document.getElementById('formTicketDetails').value.trim(),
         responseDetails: document.getElementById('formResponseDetails').value.trim(),
@@ -10552,6 +10860,7 @@ function buildPendingEditDiffSummary(orig, prop) {
         ['dateReceived', 'Date'],
         ['category', 'Category'],
         ['ticketType', 'Type'],
+        ['inquiryComplaint', 'Inquiry/Complaint'],
         ['complainantName', 'Complainant'],
         ['ticketDetails', 'Details of Ticket'],
         ['responseDetails', 'Response'],
@@ -10993,6 +11302,7 @@ function buildPendingEditDiffSummary(orig, prop) {
         ['dateReceived', 'Date'],
         ['category', 'Category'],
         ['ticketType', 'Type'],
+        ['inquiryComplaint', 'Inquiry/Complaint'],
         ['complainantName', 'Complainant'],
         ['ticketDetails', 'Details of Ticket'],
         ['responseDetails', 'Response'],
@@ -11040,6 +11350,7 @@ function buildCompactTicketSnapshot_(t) {
         dateReceived: clip(t.dateReceived, 40),
         category: clip(t.category, 160),
         ticketType: clip(t.ticketType, 160),
+        inquiryComplaint: clip(t.inquiryComplaint, 40),
         complainantName: clip(t.complainantName, 200),
         ticketDetails: clip(t.ticketDetails, 1200),
         responseDetails: clip(t.responseDetails, 1200),
@@ -11176,6 +11487,7 @@ function openApprovalDiffModal(sourceType, itemId) {
         ['dateReceived', 'Date Received'],
         ['category', 'Category'],
         ['ticketType', 'Type of Ticket'],
+        ['inquiryComplaint', 'Inquiry / Complaint'],
         ['complainantName', 'Name of Complainant'],
         ['ticketDetails', 'Details of Ticket'],
         ['responseDetails', 'Details of Response'],
@@ -12190,6 +12502,8 @@ function openViewTicketModal(idx) {
     document.getElementById('vtCategoryGroup').textContent = getGroupForCategory(t.category) || '—';
     document.getElementById('vtCategory').textContent = t.category || '—';
     document.getElementById('vtTicketType').textContent = t.ticketType || '—';
+    const vtIqEl = document.getElementById('vtInquiryComplaint');
+    if (vtIqEl) vtIqEl.textContent = t.inquiryComplaint || '—';
     document.getElementById('vtComplainant').textContent = t.complainantName || '—';
     document.getElementById('vtActionTaken').textContent = t.actionTaken || '—';
     document.getElementById('vtTicketDetails').textContent = t.ticketDetails || '—';
@@ -12363,6 +12677,7 @@ function renderTable() {
                 (t.actionTaken && String(t.actionTaken).toLowerCase().includes(qTrim)) ||
                 (t.status && String(t.status).toLowerCase().includes(qTrim)) ||
                 (t.ticketType && String(t.ticketType).toLowerCase().includes(qTrim)) ||
+                (t.inquiryComplaint && String(t.inquiryComplaint).toLowerCase().includes(qTrim)) ||
                 (t.dateReceived && String(t.dateReceived).toLowerCase().includes(qTrim)) ||
                 (t.complainantName && String(t.complainantName).toLowerCase().includes(qTrim)) ||
                 (t.ticketDetails && String(t.ticketDetails).toLowerCase().includes(qTrim)) ||
@@ -12401,7 +12716,7 @@ function renderTable() {
         logsTotalPages = 1;
         logsCurrentPage = 1;
         updateLogsPaginationUI(0, 0, 0);
-        tbody.innerHTML = `<tr><td colspan="14" class="text-center py-8 text-slate-400 text-xs">No ticket logs found matching your filters. Click <strong>+ New Log</strong> above to add one!</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="15" class="text-center py-8 text-slate-400 text-xs">No ticket logs found matching your filters. Click <strong>+ New Log</strong> above to add one!</td></tr>`;
         return;
     }
 
@@ -12497,6 +12812,7 @@ function renderTable() {
             <td class="font-mono text-slate-300 whitespace-nowrap">${escapeHtml(formatCleanDate(t.dateReceived))}</td>
             <td class="font-semibold text-white" title="${escapeHtml(t.category)}"><div class="cell-clamp-2">${escapeHtml(t.category)}</div></td>
             <td class="text-slate-300 text-[11px]" title="${escapeHtml(t.ticketType)}"><div class="cell-clamp-2">${escapeHtml(t.ticketType)}</div></td>
+            <td class="text-slate-300 text-[11px] whitespace-nowrap" title="${escapeHtml(t.inquiryComplaint || '')}"><span class="${String(t.inquiryComplaint || '').toLowerCase() === 'complaint' ? 'px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-semibold' : (String(t.inquiryComplaint || '').toLowerCase() === 'inquiry' ? 'px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold' : 'text-slate-500')}">${escapeHtml(t.inquiryComplaint || '—')}</span></td>
             <td class="font-semibold text-slate-100" title="${escapeHtml(t.complainantName)}"><div class="cell-clamp-2">${escapeHtml(t.complainantName)}</div></td>
             <td class="text-slate-300 text-[11px]" title="${escapeHtml(t.ticketDetails)}"><div class="cell-clamp-2">${escapeHtml(t.ticketDetails)}</div></td>
             <td class="text-slate-300 text-[11px]" title="${escapeHtml(t.responseDetails)}"><div class="cell-clamp-2">${escapeHtml(t.responseDetails)}</div></td>
@@ -12560,6 +12876,7 @@ function getScopedTicketsForStats() {
                 (t.actionTaken && String(t.actionTaken).toLowerCase().includes(qNorm)) ||
                 (t.status && String(t.status).toLowerCase().includes(qNorm)) ||
                 (t.ticketType && String(t.ticketType).toLowerCase().includes(qNorm)) ||
+                (t.inquiryComplaint && String(t.inquiryComplaint).toLowerCase().includes(qNorm)) ||
                 (t.dateReceived && String(t.dateReceived).toLowerCase().includes(qNorm)) ||
                 (t.complainantName && String(t.complainantName).toLowerCase().includes(qNorm)) ||
                 (t.ticketDetails && String(t.ticketDetails).toLowerCase().includes(qNorm)) ||
@@ -14176,7 +14493,7 @@ async function exportReportToPdfDirect(btnEl) {
         }[paper] || { w: 8.5, h: 11 };
 
         // Clone into an offscreen clean light container so each logical page renders sharply
-        const host = document.createElement("div");
+        var host = document.createElement("div");
         host.style.position = "fixed";
         host.style.left = "-99999px";
         host.style.top = "0";
@@ -14228,19 +14545,29 @@ async function exportReportToPdfDirect(btnEl) {
                 host.style.width = "1280px";
             }
 
-            const canvas = await window.html2canvas(el, {
-                scale: 2,
+            const elH = Math.max(400, el.scrollHeight || 1000);
+            const maxCanvasPixels = 14000000;
+            let safeScale = 3;
+            if ((captureWidth * safeScale) * (elH * safeScale) > maxCanvasPixels) {
+                safeScale = Math.max(2, Math.floor(Math.sqrt(maxCanvasPixels / (captureWidth * elH)) * 10) / 10);
+            }
+            const h2cOpts = (sc) => ({
+                scale: sc,
                 useCORS: true,
                 backgroundColor: "#ffffff",
                 width: captureWidth,
                 windowWidth: Math.max(1280, captureWidth + 40),
                 onclone: (clonedDoc) => {
                     const styleTag = clonedDoc.createElement('style');
-                    styleTag.textContent = '* { font-family: Arial, Helvetica, sans-serif !important; letter-spacing: normal !important; word-spacing: normal !important; font-kerning: none !important; font-variant-ligatures: none !important; }';
+                    styleTag.textContent = '* { font-family: Arial, Helvetica, sans-serif !important; letter-spacing: 0.25px !important; word-spacing: 1.8px !important; font-kerning: none !important; font-variant-ligatures: none !important; text-rendering: auto !important; } .report-summary-table th, .report-summary-table td { vertical-align: middle !important; line-height: 1.35 !important; padding: 6px 10px !important; } .region-matrix-table th { vertical-align: middle !important; line-height: 1.15 !important; padding-top: 2px !important; padding-bottom: 8px !important; } .region-matrix-table td { vertical-align: middle !important; line-height: 1.15 !important; padding-top: 2px !important; padding-bottom: 7px !important; } .region-matrix-page-pill { display: inline-block !important; line-height: 1.1 !important; padding: 2px 8px 7px 8px !important; }';
                     clonedDoc.head.appendChild(styleTag);
                 },
                 logging: false
             });
+            let canvas = await window.html2canvas(el, h2cOpts(safeScale));
+            if (!canvas || !canvas.width || !canvas.height) {
+                canvas = await window.html2canvas(el, h2cOpts(2));
+            }
 
             el.style.background = prevBg;
             el.style.zoom = prevZoom;
@@ -14252,7 +14579,7 @@ async function exportReportToPdfDirect(btnEl) {
             }
 
             const marginIn = isLandscape ? 0.3 : 0.35;
-            const availW = isLandscape ? pageW * 0.85 : (pageW - marginIn * 2);
+            const availW = pageW - marginIn * 2;
             const availH = pageH - marginIn * 2;
             const imgRatio = canvas.width / canvas.height;
             let drawW = availW;
@@ -14281,6 +14608,7 @@ async function exportReportToPdfDirect(btnEl) {
         showToast("Could not generate PDF directly. Opening Print dialog instead.", "warning");
         printReportDocument();
     } finally {
+        try { if (typeof host !== "undefined" && host && host.parentNode) host.remove(); } catch (e) {}
         if (btnEl) {
             btnEl.disabled = false;
             btnEl.textContent = origText;
@@ -14358,7 +14686,7 @@ async function exportEndorsementToPdfDirect(btnEl) {
                 backgroundColor: "#ffffff",
                 onclone: (clonedDoc) => {
                     const styleTag = clonedDoc.createElement('style');
-                    styleTag.textContent = '* { font-family: Arial, Helvetica, sans-serif !important; letter-spacing: normal !important; word-spacing: normal !important; font-kerning: none !important; font-variant-ligatures: none !important; }';
+                    styleTag.textContent = '* { font-family: Arial, Helvetica, sans-serif !important; letter-spacing: 0.25px !important; word-spacing: 1.8px !important; font-kerning: none !important; font-variant-ligatures: none !important; text-rendering: auto !important; }';
                     clonedDoc.head.appendChild(styleTag);
                 },
                 logging: false

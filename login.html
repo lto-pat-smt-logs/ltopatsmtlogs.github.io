@@ -571,7 +571,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
             sessionStorage.removeItem('LTO_SESSION_TOKEN');
             sessionStorage.setItem('LTO_OFFLINE_SESSION', '1');
             sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(offlineUser));
-            window.location.href = 'index.html?v=20261218v173';
+            window.location.href = 'index.html?v=20261218v182';
             return;
         }
         showLoginError('Could not reach cloud Users to verify password. Please check your internet connection.');
@@ -588,7 +588,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     sessionStorage.setItem('LTO_SESSION_TOKEN', sessionToken);
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(null);
-    window.location.href = 'index.html?v=20261218v173';
+    window.location.href = 'index.html?v=20261218v182';
 });
 </script>
 <script>
@@ -617,7 +617,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261218v173';
+    var CURRENT_LOGIN_BUILD = '20261218v182';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {

@@ -198,9 +198,11 @@ body.light-mode .glass-panel {
     font-weight: 800;
     text-transform: uppercase;
     font-size: 10px;
-    padding: 7px 10px;
+    padding: 6px 10px;
     border: 1px solid #cbd5e1;
     text-align: left;
+    vertical-align: middle;
+    line-height: 1.3;
 }
 .report-summary-table th.text-center {
     text-align: center !important;
@@ -210,10 +212,11 @@ body.light-mode .glass-panel {
 }
 
 .report-summary-table td {
-    padding: 5px 10px 8px 10px;
+    padding: 6px 10px;
     border: 1px solid #cbd5e1;
     color: #0f172a;
     vertical-align: middle;
+    line-height: 1.3;
 }
 
 .report-summary-table tr.report-total-row td {
