@@ -161,6 +161,72 @@ const DEFAULT_LOGIN_SCRIPT_URL = window.__LTO_DEFAULT_LOGIN_SCRIPT_URL;
     }
 });
 
+const OFFLINE_AUTH_CACHE_KEY = 'LTO_OFFLINE_AUTH_CACHE_V1';
+const OFFLINE_AUTH_MAX_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours
+
+async function computeOfflinePassHash_(salt, plainPassword) {
+    if (!window.crypto || !window.crypto.subtle || typeof TextEncoder === 'undefined') return '';
+    const enc = new TextEncoder().encode(String(salt || '') + ':' + String(plainPassword || ''));
+    const buf = await window.crypto.subtle.digest('SHA-256', enc);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function loadOfflineAuthCache_() {
+    try {
+        const raw = localStorage.getItem(OFFLINE_AUTH_CACHE_KEY);
+        const obj = raw ? JSON.parse(raw) : {};
+        return (obj && typeof obj === 'object') ? obj : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+async function saveOfflineAuthEntry_(username, plainPassword, userObj) {
+    try {
+        if (!username || !plainPassword || !userObj) return;
+        const salt = (window.crypto && window.crypto.randomUUID)
+            ? window.crypto.randomUUID()
+            : ('s_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10));
+        const hash = await computeOfflinePassHash_(salt, plainPassword);
+        if (!hash) return;
+        const safeUser = Object.assign({}, userObj);
+        delete safeUser.pass;
+        delete safeUser.password;
+        const cache = loadOfflineAuthCache_();
+        const key = String(username).trim().toLowerCase();
+        cache[key] = {
+            username: String(userObj.username || username).trim(),
+            salt: salt,
+            hash: hash,
+            user: safeUser,
+            cachedAt: Date.now()
+        };
+        // Prune expired entries
+        const now = Date.now();
+        Object.keys(cache).forEach(k => {
+            if (!cache[k] || !cache[k].cachedAt || (now - Number(cache[k].cachedAt)) > OFFLINE_AUTH_MAX_AGE_MS) {
+                delete cache[k];
+            }
+        });
+        localStorage.setItem(OFFLINE_AUTH_CACHE_KEY, JSON.stringify(cache));
+    } catch (e) {}
+}
+
+async function tryOfflineAuthFallback_(username, plainPassword) {
+    try {
+        const cache = loadOfflineAuthCache_();
+        const key = String(username || '').trim().toLowerCase();
+        const entry = cache[key];
+        if (!entry || !entry.salt || !entry.hash || !entry.user || !entry.cachedAt) return null;
+        if ((Date.now() - Number(entry.cachedAt)) > OFFLINE_AUTH_MAX_AGE_MS) return null;
+        const computed = await computeOfflinePassHash_(entry.salt, plainPassword);
+        if (!computed || computed !== entry.hash) return null;
+        return entry.user;
+    } catch (e) {
+        return null;
+    }
+}
+
 document.getElementById('loginForm').addEventListener('submit', async function(e) {
     e.preventDefault();
     const u = document.getElementById('loginUsername').value.trim();
@@ -499,6 +565,15 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     } catch (err) {}
 
     if (!serverResponded) {
+        const offlineUser = await tryOfflineAuthFallback_(u, p);
+        if (offlineUser) {
+            if (btnText) btnText.textContent = 'Offline mode — opening app...';
+            sessionStorage.removeItem('LTO_SESSION_TOKEN');
+            sessionStorage.setItem('LTO_OFFLINE_SESSION', '1');
+            sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(offlineUser));
+            window.location.href = 'index.html?v=20261218v173';
+            return;
+        }
         showLoginError('Could not reach cloud Users to verify password. Please check your internet connection.');
         return;
     }
@@ -508,10 +583,12 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
         return;
     }
 
+    await saveOfflineAuthEntry_(u, p, matchedUser);
+    sessionStorage.removeItem('LTO_OFFLINE_SESSION');
     sessionStorage.setItem('LTO_SESSION_TOKEN', sessionToken);
     sessionStorage.setItem('LTO_ACTIVE_USER', JSON.stringify(matchedUser));
     await ensureSettingsSyncedBeforeIndex(null);
-    window.location.href = 'index.html?v=20261217v172';
+    window.location.href = 'index.html?v=20261218v173';
 });
 </script>
 <script>
@@ -540,7 +617,7 @@ try {
 <script>
 (function () {
     if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
-    var CURRENT_LOGIN_BUILD = '20261217v172';
+    var CURRENT_LOGIN_BUILD = '20261218v173';
     fetch('index.html?vcheck=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (html) {

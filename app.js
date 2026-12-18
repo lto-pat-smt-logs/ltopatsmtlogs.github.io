@@ -1,5 +1,5 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLEOvHphbeF6jF6pxmGLbzEEVgib07q8aQIRpGhHsExzXB6Kh0ykrVcD_GZRF6fyMC/exec";
-const APP_BUILD_VERSION = "20261217v172";
+const APP_BUILD_VERSION = "20261218v173";
 const OFF_DATES_STORAGE_KEY = "LTO_TOGGLED_OFF_DATES_2026";
 const SETTINGS_STORAGE_KEY = "LTO_CPAO_SETTINGS_2026";
 const CUSTOM_ACCOMPLISHMENTS_KEY = "LTO_CPAO_ACCOMPLISHMENTS_2026";
@@ -2805,7 +2805,23 @@ function getActiveSessionToken() {
 }
 
 let __ltoReauthRedirecting = false;
+function isOfflineSessionActive_() {
+    try { return sessionStorage.getItem('LTO_OFFLINE_SESSION') === '1'; } catch (e) { return false; }
+}
+
+let __ltoOfflineNoticeShown = false;
 function handleSessionUnauthorized_(msg) {
+    if (isOfflineSessionActive_()) {
+        if (!__ltoOfflineNoticeShown) {
+            __ltoOfflineNoticeShown = true;
+            try {
+                if (typeof showToast === 'function') {
+                    showToast('Offline Mode active — your encoded tickets stay queued. Please sign in again once server is back.');
+                }
+            } catch (e) {}
+        }
+        return;
+    }
     if (__ltoReauthRedirecting) return;
     __ltoReauthRedirecting = true;
     try {
@@ -5421,8 +5437,8 @@ async function sendSettingsPayloadToAppsScript(scriptUrl, actionName, settingsPa
 async function saveAllSettingsToCloud(silent = false, options = {}) {
     ensureCategoryGroupsInitialized();
     getEndorsementFormConfig();
-    if (Array.isArray(AppState.settings.editApprovalNotifications) && AppState.settings.editApprovalNotifications.length > 30) {
-        AppState.settings.editApprovalNotifications = AppState.settings.editApprovalNotifications.slice(-30);
+    if (Array.isArray(AppState.settings.editApprovalNotifications) && AppState.settings.editApprovalNotifications.length > 15) {
+        AppState.settings.editApprovalNotifications = AppState.settings.editApprovalNotifications.slice(-15);
     }
 
     const canEditGlobalSettings = isSuperAdmin() || isAdminTL() || canUserAccessSettings();
@@ -11013,19 +11029,23 @@ function updateApprovalsTabBadge() {
 
 function buildCompactTicketSnapshot_(t) {
     if (!t || typeof t !== 'object') return null;
+    const clip = (v, maxLen) => {
+        const s = String(v || '');
+        return s.length > maxLen ? s.slice(0, maxLen) + '...' : s;
+    };
     return {
-        adminNo: String(t.adminNo || ''),
-        platform: String(t.platform || ''),
-        referralNo: String(t.referralNo || ''),
-        dateReceived: String(t.dateReceived || ''),
-        category: String(t.category || ''),
-        ticketType: String(t.ticketType || ''),
-        complainantName: String(t.complainantName || ''),
-        ticketDetails: String(t.ticketDetails || ''),
-        responseDetails: String(t.responseDetails || ''),
-        actionTaken: String(t.actionTaken || ''),
-        status: String(t.status || ''),
-        remarks: String(t.remarks || '')
+        adminNo: clip(t.adminNo, 80),
+        platform: clip(t.platform, 80),
+        referralNo: clip(t.referralNo, 120),
+        dateReceived: clip(t.dateReceived, 40),
+        category: clip(t.category, 160),
+        ticketType: clip(t.ticketType, 160),
+        complainantName: clip(t.complainantName, 200),
+        ticketDetails: clip(t.ticketDetails, 1200),
+        responseDetails: clip(t.responseDetails, 1200),
+        actionTaken: clip(t.actionTaken, 200),
+        status: clip(t.status, 80),
+        remarks: clip(t.remarks, 500)
     };
 }
 
@@ -11281,7 +11301,7 @@ async function approvePendingTicketEdit(reqId) {
     AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r && r.id !== reqId && (!req.ticketKey || r.ticketKey !== req.ticketKey));
     const notifList = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
     notifList.push(decisionObj);
-    AppState.settings.editApprovalNotifications = notifList.slice(-100);
+    AppState.settings.editApprovalNotifications = notifList.slice(-15);
 
     if (targetIdx >= 0) {
         await commitTicketSubmission(approvedTicket, true, targetIdx, true);
@@ -11332,7 +11352,7 @@ function rejectPendingTicketEdit(reqId) {
             AppState.settings.pendingTicketEdits = (AppState.settings.pendingTicketEdits || []).filter(r => r && r.id !== reqId && (!req.ticketKey || r.ticketKey !== req.ticketKey));
             const notifList = Array.isArray(AppState.settings.editApprovalNotifications) ? AppState.settings.editApprovalNotifications : [];
             notifList.push(decisionObj);
-            AppState.settings.editApprovalNotifications = notifList.slice(-100);
+            AppState.settings.editApprovalNotifications = notifList.slice(-15);
             await saveAllSettingsToCloud(true);
 
             if (targetIdx >= 0 && AppState.tickets[targetIdx]) {
